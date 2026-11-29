@@ -38,7 +38,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "alice"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
 					},
 				},
 			},
@@ -58,6 +58,16 @@ func TestUserAllowedRule(t *testing.T) {
 				},
 			},
 			expected: EffectAbstain,
+		},
+		{
+			name: "denies missing local ID without ACLs",
+			ctx: &ACLContext{
+				UserContext: &model.UserContext{
+					Provider: model.ProviderLocal,
+					Local:    &model.LocalContext{BaseContext: model.BaseContext{Username: "admin"}},
+				},
+			},
+			expected: EffectDeny,
 		},
 		{
 			name: "allows OAuth user when email matches whitelist",
@@ -116,7 +126,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "alice"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
 					},
 				},
 			},
@@ -131,7 +141,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "charlie"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:charlie", Username: "charlie"},
 					},
 				},
 			},
@@ -146,7 +156,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "alice"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
 					},
 				},
 			},
@@ -161,7 +171,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "alice"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
 					},
 				},
 			},
@@ -176,7 +186,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "alice"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
 					},
 				},
 			},
@@ -191,7 +201,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "charlie"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:charlie", Username: "charlie"},
 					},
 				},
 			},
@@ -206,7 +216,7 @@ func TestUserAllowedRule(t *testing.T) {
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{Username: "alice"},
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
 					},
 				},
 			},
@@ -217,6 +227,42 @@ func TestUserAllowedRule(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.expected, rule.Evaluate(tt.ctx))
+		})
+	}
+}
+
+func TestUserAllowedRule_LocalIdentity(t *testing.T) {
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+	rule := &UserAllowedRule{Log: log}
+
+	testCases := []struct {
+		description string
+		id          string
+		users       model.AppUsers
+		expect      Effect
+	}{
+		{description: "allow local name", id: "local:alice", users: model.AppUsers{Allow: "alice"}, expect: EffectAllow},
+		{description: "alias cannot grant access", id: "local:alice", users: model.AppUsers{Allow: "admin"}, expect: EffectDeny},
+		{description: "alias cannot bypass block", id: "local:alice", users: model.AppUsers{Block: "alice"}, expect: EffectDeny},
+		{description: "alias does not match block", id: "local:alice", users: model.AppUsers{Block: "admin"}, expect: EffectAllow},
+		{description: "missing ID is denied", users: model.AppUsers{Allow: "/.*/"}, expect: EffectDeny},
+		{description: "wrong prefix is denied", id: "alice", users: model.AppUsers{Allow: "/.*/"}, expect: EffectDeny},
+		{description: "empty local name is denied", id: "local:", users: model.AppUsers{Block: "other"}, expect: EffectDeny},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			context := &ACLContext{
+				ACLs: &model.App{Users: tc.users},
+				UserContext: &model.UserContext{
+					Provider: model.ProviderLocal,
+					Local: &model.LocalContext{BaseContext: model.BaseContext{
+						ProviderUserID: tc.id, Username: "admin",
+					}},
+				},
+			}
+			assert.Equal(t, tc.expect, rule.Evaluate(context))
 		})
 	}
 }

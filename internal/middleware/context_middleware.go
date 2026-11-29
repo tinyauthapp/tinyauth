@@ -178,25 +178,24 @@ func (m *ContextMiddleware) cookieAuth(ctx context.Context, uuid string, ip stri
 		return nil, nil, fmt.Errorf("error creating user context from session: %w", err)
 	}
 
-	if userContext.Provider == model.ProviderLocal &&
-		userContext.Local.TOTPPending {
-		return userContext, nil, nil
-	}
-
 	switch userContext.Provider {
 	case model.ProviderLocal:
 		// We extract the actual username from the provider user ID, which for local sessions
 		// is local:config-username
-		actualUsername, ok := strings.CutPrefix(userContext.GetDistinctUserID(), "local:")
+		actualUsername, ok := strings.CutPrefix(userContext.GetProviderUserID(), "local:")
 
-		if !ok {
-			return nil, nil, fmt.Errorf("local user from session cookie has invalid distinct user id: %s", userContext.GetDistinctUserID())
+		if !ok || actualUsername == "" {
+			return nil, nil, fmt.Errorf("local user from session cookie has invalid provider user ID: %s", userContext.GetProviderUserID())
 		}
 
 		user := m.auth.GetLocalUser(actualUsername)
 
 		if user == nil {
 			return nil, nil, fmt.Errorf("local user not found")
+		}
+
+		if userContext.Local.TOTPPending {
+			return userContext, nil, nil
 		}
 
 		userContext.Local.Attributes = user.Attributes
@@ -225,7 +224,7 @@ func (m *ContextMiddleware) cookieAuth(ctx context.Context, uuid string, ip stri
 
 		userContext.Tailscale = tailscaleContext
 	case model.ProviderLDAP:
-		user, err := m.auth.GetLDAPUser(userContext.GetDistinctUserID())
+		user, err := m.auth.GetLDAPUser(userContext.GetProviderUserID())
 
 		if err != nil {
 			return nil, nil, fmt.Errorf("error retrieving ldap user details: %w", err)
@@ -342,7 +341,7 @@ func (m *ContextMiddleware) basicAuth(username string, password string) (*model.
 		userContext.Provider = model.ProviderLocal
 		userContext.Local = &model.LocalContext{
 			BaseContext: model.BaseContext{
-				DistinctUserID: "local:" + user.Username,
+				ProviderUserID: "local:" + user.Username,
 				Username:       user.Username,
 				Name:           utils.Capitalize(user.Username),
 				Email:          utils.CompileUserEmail(user.Username, m.runtime.CookieDomain),
@@ -373,7 +372,7 @@ func (m *ContextMiddleware) basicAuth(username string, password string) (*model.
 		userContext.Provider = model.ProviderLDAP
 		userContext.LDAP = &model.LDAPContext{
 			BaseContext: model.BaseContext{
-				DistinctUserID: search.Username,
+				ProviderUserID: search.Username,
 				Username:       username,
 				Name:           name,
 			},
@@ -417,7 +416,7 @@ func (m *ContextMiddleware) tailscaleWhois(ip string) (*model.TailscaleContext, 
 
 	uctx := model.TailscaleContext{
 		BaseContext: model.BaseContext{
-			DistinctUserID: whois.UserID,
+			ProviderUserID: whois.UserID,
 			Email:          whois.LoginName,
 			Name:           whois.DisplayName,
 		},

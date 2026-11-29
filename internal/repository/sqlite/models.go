@@ -14,10 +14,10 @@ type Identity struct {
 }
 
 type OIDCConsent struct {
-	Username  string
-	ClientID  string
-	Scope     string
-	CreatedAt int64
+	IdentityUUID string
+	ClientID     string
+	Scope        string
+	CreatedAt    int64
 }
 
 type OIDCSession struct {

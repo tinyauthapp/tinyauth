@@ -448,9 +448,12 @@ func (service *OIDCService) filterScopes(scopes []string) []string {
 	})
 }
 
-func (service *OIDCService) CreateCode(req AuthorizeRequest, userContext model.UserContext) string {
+func (service *OIDCService) CreateCode(req AuthorizeRequest, userContext model.UserContext) (string, error) {
+	sub, err := service.CreateSub(userContext, req.ClientID)
+	if err != nil {
+		return "", err
+	}
 	code := utils.GenerateSecureString(32)
-	sub := service.CreateSub(userContext, req.ClientID)
 
 	entry := AuthorizeCodeEntry{
 		CodeHash:    service.Hash(code),
@@ -474,7 +477,7 @@ func (service *OIDCService) CreateCode(req AuthorizeRequest, userContext model.U
 	// Store the code in the cache
 	service.caches.code.Set(entry.CodeHash, entry, 1*time.Minute)
 
-	return code
+	return code, nil
 }
 
 func (service *OIDCService) userinfoFromContext(userContext model.UserContext, sub string) UserinfoResponse {
@@ -927,19 +930,33 @@ func (service *OIDCService) hashAndEncodePKCE(codeVerifier string) string {
 	return base64.RawURLEncoding.EncodeToString(hasher.Sum(nil))
 }
 
-// WARNING: Since Tinyauth is stateless, we cannot have a sub that never changes.
-// We will just create a uuid out of the username and client name which remains stable,
-// but if username or client name changes then sub changes too.
-func (service *OIDCService) CreateSub(userContext model.UserContext, clientId string) string {
-	sub := fmt.Sprintf("%q:%q:%q", userContext.GetProviderID(), userContext.GetUsername(), clientId)
-
-	// The old sub created by the username and client ID is insecure
-	// because it allows subs from different providers to be the same
+// Non-legacy subjects are deterministic per provider identity and client, without database state.
+func (service *OIDCService) CreateSub(userContext model.UserContext, clientId string) (string, error) {
 	if service.config.OIDC.LegacySubEnabled {
-		sub = fmt.Sprintf("%s:%s", userContext.GetUsername(), clientId)
+		// Preserve the original username-based subject until the next breaking release.
+		return utils.GenerateUUID(fmt.Sprintf("%s:%s", userContext.GetUsername(), clientId)), nil
 	}
 
-	return utils.GenerateUUID(sub)
+	providerType := userContext.Provider
+	if providerType == model.ProviderBasicAuth {
+		providerType = model.ProviderLocal
+	}
+	if providerType == model.ProviderLocal {
+		if _, err := userContext.GetAuthUsername(); err != nil {
+			return "", err
+		}
+	}
+	providerUserID := userContext.GetProviderUserID()
+	if providerUserID == "" {
+		return "", errors.New("missing provider user ID")
+	}
+	providerID := userContext.GetProviderID()
+	if providerID == "" {
+		return "", errors.New("missing provider ID")
+	}
+
+	identity := fmt.Sprintf("%q:%q:%q:%q", providerUserID, providerID, providerType.String(), clientId)
+	return utils.GenerateUUID(identity), nil
 }
 
 func (service *OIDCService) IsCodeUsed(codeHash string) (string, bool) {
@@ -1040,17 +1057,47 @@ func (service *OIDCService) GetPrompt(prompt string) []OIDCPrompt {
 	return parsedPromps
 }
 
-func (service *OIDCService) getOIDCConsentUnsafe(ctx context.Context, username, clientId string) (*repository.OIDCConsent, error) {
+func (service *OIDCService) consentParams(ctx context.Context, userContext model.UserContext, clientID string) (repository.GetOIDCConsentByIdentityAndClientIDParams, error) {
+	if _, err := userContext.GetAuthUsername(); err != nil {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, err
+	}
+	if userContext.GetProviderUserID() == "" {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, errors.New("missing provider user ID")
+	}
+	provider := userContext.GetProviderID()
+	if provider == "" {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, errors.New("missing provider ID")
+	}
+	providerType := userContext.Provider
+	if providerType == model.ProviderBasicAuth {
+		providerType = model.ProviderLocal
+	}
+	store, err := service.storeFactory.ProvideStore()
+	if err != nil {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, err
+	}
+	identity, err := store.GetIdentityByProviderIDs(ctx, repository.GetIdentityByProviderIDsParams{
+		ProviderType:   providerType.String(),
+		Provider:       provider,
+		ProviderUserID: userContext.GetProviderUserID(),
+	})
+	if err != nil {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, fmt.Errorf("failed to get consent identity: %w", err)
+	}
+	return repository.GetOIDCConsentByIdentityAndClientIDParams{
+		IdentityUUID: identity.UUID,
+		ClientID:     clientID,
+	}, nil
+}
+
+func (service *OIDCService) getOIDCConsentUnsafe(ctx context.Context, params repository.GetOIDCConsentByIdentityAndClientIDParams) (*repository.OIDCConsent, error) {
 	store, err := service.storeFactory.ProvideStore()
 
 	if err != nil {
 		return nil, err
 	}
 
-	entry, err := store.GetOIDCConsentByUsernameAndClientID(ctx, repository.GetOIDCConsentByUsernameAndClientIDParams{
-		Username: username,
-		ClientID: clientId,
-	})
+	entry, err := store.GetOIDCConsentByIdentityAndClientID(ctx, params)
 
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -1062,17 +1109,25 @@ func (service *OIDCService) getOIDCConsentUnsafe(ctx context.Context, username, 
 	return &entry, nil
 }
 
-func (service *OIDCService) GetOIDCConsent(ctx context.Context, username, clientId string) (*repository.OIDCConsent, error) {
+func (service *OIDCService) GetOIDCConsent(ctx context.Context, userContext model.UserContext, clientId string) (*repository.OIDCConsent, error) {
+	params, err := service.consentParams(ctx, userContext, clientId)
+	if err != nil {
+		return nil, err
+	}
 	service.mus.consent.RLock()
 	defer service.mus.consent.RUnlock()
-	return service.getOIDCConsentUnsafe(ctx, username, clientId)
+	return service.getOIDCConsentUnsafe(ctx, params)
 }
 
-func (service *OIDCService) UpsertOIDCConsent(ctx context.Context, username, scope, clientId string) (repository.OIDCConsent, error) {
+func (service *OIDCService) UpsertOIDCConsent(ctx context.Context, userContext model.UserContext, scope, clientId string) (repository.OIDCConsent, error) {
+	params, err := service.consentParams(ctx, userContext, clientId)
+	if err != nil {
+		return repository.OIDCConsent{}, err
+	}
 	service.mus.consent.Lock()
 	defer service.mus.consent.Unlock()
 
-	existing, err := service.getOIDCConsentUnsafe(ctx, username, clientId)
+	existing, err := service.getOIDCConsentUnsafe(ctx, params)
 
 	if err != nil {
 		return repository.OIDCConsent{}, err
@@ -1085,10 +1140,10 @@ func (service *OIDCService) UpsertOIDCConsent(ctx context.Context, username, sco
 	}
 
 	entry := repository.UpsertOIDCConsentParams{
-		Username:  username,
-		Scope:     merged,
-		ClientID:  clientId,
-		CreatedAt: time.Now().Unix(),
+		IdentityUUID: params.IdentityUUID,
+		Scope:        merged,
+		ClientID:     clientId,
+		CreatedAt:    time.Now().Unix(),
 	}
 
 	store, err := service.storeFactory.ProvideStore()

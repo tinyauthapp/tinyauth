@@ -42,6 +42,18 @@ func TestOIDCController(t *testing.T) {
 	store, err := storeFactory.ProvideStore()
 	require.NoError(t, err)
 
+	for _, username := range []string{"testuser", "otheruser"} {
+		_, err = store.CreateUser(ctx, repository.CreateUserParams{
+			UUID: username, Username: username, Email: username + "@example.com", Name: username,
+		})
+		require.NoError(t, err)
+		_, err = store.CreateIdentity(ctx, repository.CreateIdentityParams{
+			UUID: "identity-" + username, UserUUID: username, ProviderType: "local",
+			Provider: "local", ProviderUserID: "local:" + username, ContextJSON: `{}`,
+		})
+		require.NoError(t, err)
+	}
+
 	oidcService, err := service.NewOIDCService(service.OIDCServiceInput{
 		Log:          log,
 		Config:       &cfg,
@@ -59,9 +71,10 @@ func TestOIDCController(t *testing.T) {
 			Provider:      model.ProviderLocal,
 			Local: &model.LocalContext{
 				BaseContext: model.BaseContext{
-					Username: "testuser",
-					Name:     "Test User",
-					Email:    "testuser@example.com",
+					ProviderUserID: "local:testuser",
+					Username:       "testuser",
+					Name:           "Test User",
+					Email:          "testuser@example.com",
 				},
 			},
 		})
@@ -183,7 +196,7 @@ func TestOIDCController(t *testing.T) {
 			middlewares: []gin.HandlerFunc{authedUser},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				_, err := store.UpsertOIDCConsent(ctx, repository.UpsertOIDCConsentParams{
-					Username: "testuser", ClientID: "some-client-id",
+					IdentityUUID: "identity-testuser", ClientID: "some-client-id",
 					Scope: "openid profile", CreatedAt: time.Now().Unix(),
 				})
 				require.NoError(t, err)
@@ -313,7 +326,7 @@ func TestOIDCController(t *testing.T) {
 			middlewares: []gin.HandlerFunc{authedUser},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				_, err := store.UpsertOIDCConsent(ctx, repository.UpsertOIDCConsentParams{
-					Username: "testuser", ClientID: "some-client-id",
+					IdentityUUID: "identity-testuser", ClientID: "some-client-id",
 					Scope: "openid profile", CreatedAt: time.Now().Unix(),
 				})
 				require.NoError(t, err)
@@ -391,7 +404,7 @@ func TestOIDCController(t *testing.T) {
 			middlewares: []gin.HandlerFunc{authedUser},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				_, err := store.UpsertOIDCConsent(ctx, repository.UpsertOIDCConsentParams{
-					Username: "testuser", ClientID: "some-client-id",
+					IdentityUUID: "identity-testuser", ClientID: "some-client-id",
 					Scope: "openid", CreatedAt: time.Now().Unix(),
 				})
 				require.NoError(t, err)
@@ -418,7 +431,7 @@ func TestOIDCController(t *testing.T) {
 			middlewares: []gin.HandlerFunc{authedUser},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				_, err := store.UpsertOIDCConsent(ctx, repository.UpsertOIDCConsentParams{
-					Username: "testuser", ClientID: "some-client-id",
+					IdentityUUID: "identity-testuser", ClientID: "some-client-id",
 					Scope: "openid profile", CreatedAt: time.Now().Unix(),
 				})
 				require.NoError(t, err)
@@ -445,7 +458,7 @@ func TestOIDCController(t *testing.T) {
 			middlewares: []gin.HandlerFunc{authedUser},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				_, err := store.UpsertOIDCConsent(ctx, repository.UpsertOIDCConsentParams{
-					Username: "testuser", ClientID: "some-client-id",
+					IdentityUUID: "identity-testuser", ClientID: "some-client-id",
 					Scope: "openid profile email", CreatedAt: time.Now().Unix(),
 				})
 				require.NoError(t, err)
@@ -474,7 +487,7 @@ func TestOIDCController(t *testing.T) {
 				require.NoError(t, store.DeleteOIDCConsentByClientID(ctx, "some-client-id"))
 
 				_, err := store.UpsertOIDCConsent(ctx, repository.UpsertOIDCConsentParams{
-					Username: "otheruser", ClientID: "some-client-id",
+					IdentityUUID: "identity-otheruser", ClientID: "some-client-id",
 					Scope: "openid profile", CreatedAt: time.Now().Unix(),
 				})
 				require.NoError(t, err)
@@ -776,7 +789,7 @@ func TestOIDCController(t *testing.T) {
 		{
 			description: "Token returns 400 when the redirect URI does not match the code",
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
-				code := oidcService.CreateCode(service.AuthorizeRequest{
+				code, err := oidcService.CreateCode(service.AuthorizeRequest{
 					Scope:        "openid",
 					ResponseType: "code",
 					ClientID:     "some-client-id",
@@ -784,8 +797,9 @@ func TestOIDCController(t *testing.T) {
 				}, model.UserContext{
 					Authenticated: true,
 					Provider:      model.ProviderLocal,
-					Local:         &model.LocalContext{BaseContext: model.BaseContext{Username: "testuser"}},
+					Local:         &model.LocalContext{BaseContext: model.BaseContext{ProviderUserID: "local:testuser", Username: "testuser"}},
 				})
+				require.NoError(t, err)
 
 				form := url.Values{}
 				form.Set("grant_type", "authorization_code")
@@ -805,7 +819,7 @@ func TestOIDCController(t *testing.T) {
 		{
 			description: "Token exchanges an authorization code for tokens",
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
-				code := oidcService.CreateCode(service.AuthorizeRequest{
+				code, err := oidcService.CreateCode(service.AuthorizeRequest{
 					Scope:        "openid profile email",
 					ResponseType: "code",
 					ClientID:     "some-client-id",
@@ -815,12 +829,14 @@ func TestOIDCController(t *testing.T) {
 					Provider:      model.ProviderLocal,
 					Local: &model.LocalContext{
 						BaseContext: model.BaseContext{
-							Username: "testuser",
-							Name:     "Test User",
-							Email:    "testuser@example.com",
+							ProviderUserID: "local:testuser",
+							Username:       "testuser",
+							Name:           "Test User",
+							Email:          "testuser@example.com",
 						},
 					},
 				})
+				require.NoError(t, err)
 
 				form := url.Values{}
 				form.Set("grant_type", "authorization_code")
@@ -1216,4 +1232,116 @@ func TestOIDCController(t *testing.T) {
 	t.Cleanup(func() {
 		tdb.Close()
 	})
+}
+
+func TestOIDCController_LinkedLocalIdentity(t *testing.T) {
+	testCases := []struct {
+		description string
+		grant       model.UserContext
+		skipConsent bool
+	}{
+		{
+			description: "local consent survives rename", skipConsent: true,
+			grant: model.UserContext{
+				Provider: model.ProviderLocal,
+				Local: &model.LocalContext{BaseContext: model.BaseContext{
+					ProviderUserID: "local:alice", Username: "alice",
+				}},
+			},
+		},
+		{
+			description: "OAuth consent cannot authorize local user",
+			grant: model.UserContext{
+				Provider: model.ProviderOAuth,
+				OAuth: &model.OAuthContext{
+					BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "admin"},
+					ProviderID:  "github",
+				},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			cfg, runtime := test.CreateTestConfigs(t)
+			cfg.Auth.LinkingMode = "email"
+			log := logger.NewLogger().WithTestConfig()
+			log.Init()
+			tdb, err := test.NewTestDatabase()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
+			factory := service.NewStoreFactory(service.StoreFactoryInput{
+				Database: tdb.DB(), DatabaseType: model.DatabaseTypeSQLite,
+			})
+			identity, err := service.NewIdentityService(service.IdentityServiceInput{
+				Config: &cfg, Runtime: &runtime, StoreFactory: factory,
+			})
+			require.NoError(t, err)
+			local, err := identity.Store(t.Context(), service.StoreIdentityParams{
+				Username: "alice", Email: "alice@example.com", Name: "Alice",
+				ProviderType: model.ProviderLocal, ProviderID: "local", ProviderUserID: "local:alice",
+			})
+			require.NoError(t, err)
+			linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
+				Username: "admin", Email: "alice@example.com", Name: "Alice",
+				ProviderType: model.ProviderOAuth, ProviderID: "github", ProviderUserID: "local:alice",
+			})
+			require.NoError(t, err)
+			require.Equal(t, local.UserUUID, linked.UserUUID)
+			oidc, err := service.NewOIDCService(service.OIDCServiceInput{
+				Config: &cfg, Runtime: &runtime, StoreFactory: factory, Log: log, Ding: ding.New(t.Context()),
+			})
+			require.NoError(t, err)
+			_, err = oidc.UpsertOIDCConsent(t.Context(), tc.grant, "openid profile", "some-client-id")
+			require.NoError(t, err)
+			user := model.UserContext{
+				Authenticated: true, Provider: model.ProviderLocal,
+				Local: &model.LocalContext{BaseContext: model.BaseContext{
+					ProviderUserID: "local:alice", Username: "admin",
+				}},
+			}
+			gin.SetMode(gin.TestMode)
+			router := gin.New()
+			router.Use(func(c *gin.Context) { c.Set("context", &user) })
+			NewOIDCController(OIDCControllerInput{
+				Log: log, RuntimeConfig: &runtime, OIDCService: oidc,
+				RouterGroup: router.Group("/api"), MainRouter: &router.RouterGroup,
+			})
+			ticket := oidc.CreateAuthorizeRequestTicket(service.AuthorizeRequest{
+				Scope: "openid profile", ResponseType: "code", ClientID: "some-client-id",
+				RedirectURI: "https://test.example.com/callback",
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/api/oidc/skip-consent?oidc_ticket="+ticket, nil)
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var skip SkipConsentResponse
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &skip))
+			assert.Equal(t, tc.skipConsent, skip.SkipConsent)
+
+			body, err := json.Marshal(AuthorizeCompleteRequest{Ticket: ticket})
+			require.NoError(t, err)
+			req = httptest.NewRequest(http.MethodPost, "/api/oidc/authorize-complete", strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			recorder = httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var response struct {
+				RedirectURI string `json:"redirect_uri"`
+			}
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+			redirect, err := url.Parse(response.RedirectURI)
+			require.NoError(t, err)
+			require.NotEmpty(t, redirect.Query().Get("code"))
+			entry, ok := oidc.GetCodeEntry(oidc.Hash(redirect.Query().Get("code")), "some-client-id")
+			require.True(t, ok)
+			assert.Equal(t, "9608f7b6-a01a-545b-bf97-3ebd86a20feb", entry.Userinfo.Sub)
+			assert.Equal(t, "admin", entry.Userinfo.PreferredUsername)
+			consent, err := oidc.GetOIDCConsent(t.Context(), user, "some-client-id")
+			require.NoError(t, err)
+			require.NotNil(t, consent)
+			assert.Equal(t, local.UUID, consent.IdentityUUID)
+		})
+	}
 }

@@ -100,21 +100,21 @@ func (q *Queries) DeleteOIDCSessionBySub(ctx context.Context, sub string) error 
 	return err
 }
 
-const getOIDCConsentByUsernameAndClientID = `-- name: GetOIDCConsentByUsernameAndClientID :one
-SELECT username, client_id, scope, created_at FROM "oidc_consents"
-WHERE "username" = $1 AND "client_id" = $2
+const getOIDCConsentByIdentityAndClientID = `-- name: GetOIDCConsentByIdentityAndClientID :one
+SELECT identity_uuid, client_id, scope, created_at FROM "oidc_consents"
+WHERE "identity_uuid" = $1 AND "client_id" = $2
 `
 
-type GetOIDCConsentByUsernameAndClientIDParams struct {
-	Username string
-	ClientID string
+type GetOIDCConsentByIdentityAndClientIDParams struct {
+	IdentityUUID string
+	ClientID     string
 }
 
-func (q *Queries) GetOIDCConsentByUsernameAndClientID(ctx context.Context, arg GetOIDCConsentByUsernameAndClientIDParams) (OIDCConsent, error) {
-	row := q.db.QueryRowContext(ctx, getOIDCConsentByUsernameAndClientID, arg.Username, arg.ClientID)
+func (q *Queries) GetOIDCConsentByIdentityAndClientID(ctx context.Context, arg GetOIDCConsentByIdentityAndClientIDParams) (OIDCConsent, error) {
+	row := q.db.QueryRowContext(ctx, getOIDCConsentByIdentityAndClientID, arg.IdentityUUID, arg.ClientID)
 	var i OIDCConsent
 	err := row.Scan(
-		&i.Username,
+		&i.IdentityUUID,
 		&i.ClientID,
 		&i.Scope,
 		&i.CreatedAt,
@@ -189,7 +189,7 @@ func (q *Queries) GetOIDCSessionBySub(ctx context.Context, sub string) (OIDCSess
 }
 
 const listOIDCConsents = `-- name: ListOIDCConsents :many
-SELECT username, client_id, scope, created_at FROM "oidc_consents"
+SELECT identity_uuid, client_id, scope, created_at FROM "oidc_consents"
 `
 
 func (q *Queries) ListOIDCConsents(ctx context.Context) ([]OIDCConsent, error) {
@@ -202,7 +202,7 @@ func (q *Queries) ListOIDCConsents(ctx context.Context) ([]OIDCConsent, error) {
 	for rows.Next() {
 		var i OIDCConsent
 		if err := rows.Scan(
-			&i.Username,
+			&i.IdentityUUID,
 			&i.ClientID,
 			&i.Scope,
 			&i.CreatedAt,
@@ -275,37 +275,37 @@ func (q *Queries) UpdateOIDCSession(ctx context.Context, arg UpdateOIDCSessionPa
 
 const upsertOIDCConsent = `-- name: UpsertOIDCConsent :one
 INSERT INTO "oidc_consents" (
-    "username",
+    "identity_uuid",
     "client_id",
     "scope",
     "created_at"
 ) VALUES (
     $1, $2, $3, $4
 )
-ON CONFLICT ("username", "client_id")
+ON CONFLICT ("identity_uuid", "client_id")
 DO UPDATE SET
     "scope" = excluded.scope,
     "created_at" = excluded.created_at
-RETURNING username, client_id, scope, created_at
+RETURNING identity_uuid, client_id, scope, created_at
 `
 
 type UpsertOIDCConsentParams struct {
-	Username  string
-	ClientID  string
-	Scope     string
-	CreatedAt int64
+	IdentityUUID string
+	ClientID     string
+	Scope        string
+	CreatedAt    int64
 }
 
 func (q *Queries) UpsertOIDCConsent(ctx context.Context, arg UpsertOIDCConsentParams) (OIDCConsent, error) {
 	row := q.db.QueryRowContext(ctx, upsertOIDCConsent,
-		arg.Username,
+		arg.IdentityUUID,
 		arg.ClientID,
 		arg.Scope,
 		arg.CreatedAt,
 	)
 	var i OIDCConsent
 	err := row.Scan(
-		&i.Username,
+		&i.IdentityUUID,
 		&i.ClientID,
 		&i.Scope,
 		&i.CreatedAt,

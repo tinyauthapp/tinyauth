@@ -66,7 +66,7 @@ type UserContext struct {
 }
 
 type BaseContext struct {
-	DistinctUserID string
+	ProviderUserID string
 	Username       string
 	Name           string
 	Email          string
@@ -151,7 +151,7 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 		c.Provider = ProviderLocal
 		c.Local = &LocalContext{
 			BaseContext: BaseContext{
-				DistinctUserID: identity.ProviderUserID,
+				ProviderUserID: identity.ProviderUserID,
 				Username:       identity.Username,
 				Name:           identity.Name,
 				Email:          identity.Email,
@@ -162,7 +162,7 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 		c.Provider = ProviderLDAP
 		c.LDAP = &LDAPContext{
 			BaseContext: BaseContext{
-				DistinctUserID: identity.ProviderUserID,
+				ProviderUserID: identity.ProviderUserID,
 				Username:       identity.Username,
 				Name:           identity.Name,
 				Email:          identity.Email,
@@ -172,7 +172,7 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 		c.Provider = ProviderTailscale
 		c.Tailscale = &TailscaleContext{
 			BaseContext: BaseContext{
-				DistinctUserID: identity.ProviderUserID,
+				ProviderUserID: identity.ProviderUserID,
 				Username:       identity.Username,
 				Name:           identity.Name,
 				Email:          identity.Email,
@@ -182,7 +182,7 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 		c.Provider = ProviderOAuth
 		c.OAuth = &OAuthContext{
 			BaseContext: BaseContext{
-				DistinctUserID: identity.ProviderUserID,
+				ProviderUserID: identity.ProviderUserID,
 				Username:       identity.Username,
 				Name:           identity.Name,
 				Email:          identity.Email,
@@ -230,12 +230,13 @@ func (c *UserContext) getBaseContext() *BaseContext {
 	}
 }
 
-func (c *UserContext) GetDistinctUserID() string {
+// GetProviderUserID returns the raw user ID scoped to its provider.
+func (c *UserContext) GetProviderUserID() string {
 	base := c.getBaseContext()
 	if base == nil {
 		return ""
 	}
-	return base.DistinctUserID
+	return base.ProviderUserID
 }
 
 func (c *UserContext) GetUsername() string {
@@ -244,6 +245,18 @@ func (c *UserContext) GetUsername() string {
 		return ""
 	}
 	return base.Username
+}
+
+// GetAuthUsername uses the local identity, not the mutable linked profile, for security decisions.
+func (c *UserContext) GetAuthUsername() (string, error) {
+	if c.Provider == ProviderLocal || c.Provider == ProviderBasicAuth {
+		username, ok := strings.CutPrefix(c.GetProviderUserID(), "local:")
+		if !ok || username == "" {
+			return "", errors.New("invalid local provider user ID")
+		}
+		return username, nil
+	}
+	return c.GetUsername(), nil
 }
 
 func (c *UserContext) GetEmail() string {

@@ -18,6 +18,7 @@ import (
 	"github.com/tinyauthapp/tinyauth/internal/service"
 	"github.com/tinyauthapp/tinyauth/internal/test"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
+	"github.com/tinyauthapp/tinyauth/pkg/cache"
 )
 
 func TestUserController(t *testing.T) {
@@ -31,9 +32,10 @@ func TestUserController(t *testing.T) {
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
 			BaseContext: model.BaseContext{
-				Username: "totpuser",
-				Name:     "Totpuser",
-				Email:    "totpuser@example.com",
+				ProviderUserID: "local:totpuser",
+				Username:       "totpuser",
+				Name:           "Totpuser",
+				Email:          "totpuser@example.com",
 			},
 			TOTPPending: true,
 		},
@@ -44,9 +46,10 @@ func TestUserController(t *testing.T) {
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
 			BaseContext: model.BaseContext{
-				Username: "attrtotpuser",
-				Name:     "Bob Jones",
-				Email:    "bob@example.com",
+				ProviderUserID: "local:attrtotpuser",
+				Username:       "attrtotpuser",
+				Name:           "Bob Jones",
+				Email:          "bob@example.com",
 			},
 			TOTPPending: true,
 		},
@@ -57,9 +60,10 @@ func TestUserController(t *testing.T) {
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
 			BaseContext: model.BaseContext{
-				Username: "testuser",
-				Name:     "Test User",
-				Email:    "testuser@example.com",
+				ProviderUserID: "local:testuser",
+				Username:       "testuser",
+				Name:           "Test User",
+				Email:          "testuser@example.com",
 			},
 		},
 	}
@@ -69,9 +73,10 @@ func TestUserController(t *testing.T) {
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
 			BaseContext: model.BaseContext{
-				Username: "idontexist",
-				Name:     "I don't exist",
-				Email:    "idontexist@example.com",
+				ProviderUserID: "local:idontexist",
+				Username:       "idontexist",
+				Name:           "I don't exist",
+				Email:          "idontexist@example.com",
 			},
 		},
 	}
@@ -551,7 +556,7 @@ func TestUserController(t *testing.T) {
 					Name:           tc.ctx.GetName(),
 					ProviderID:     "local",
 					ProviderType:   model.ProviderLocal,
-					ProviderUserID: "local:" + tc.ctx.GetUsername(),
+					ProviderUserID: tc.ctx.GetProviderUserID(),
 				})
 				require.NoError(tct, err)
 
@@ -584,6 +589,117 @@ func TestUserController(t *testing.T) {
 			})
 
 			tc.run(args)
+		})
+	}
+}
+
+func TestUserController_TOTPLinkedIdentity(t *testing.T) {
+	testCases := []struct {
+		description string
+		prelocked   string
+		failures    int
+		invalidCode bool
+		status      int
+		localLocked bool
+	}{
+		{description: "local code is accepted", status: http.StatusOK},
+		{description: "local lock is respected", prelocked: "totpuser", status: http.StatusTooManyRequests, localLocked: true},
+		{description: "alias lock is separate", prelocked: "testuser", status: http.StatusOK},
+		{description: "failure locks local account", failures: 2, invalidCode: true, status: http.StatusUnauthorized, localLocked: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			cfg, runtime := test.CreateTestConfigs(t)
+			cfg.Auth.LinkingMode = "email"
+			runtime.LocalUsers[0].TOTPSecret = "JBSWY3DPEHPK3PXP"
+			log := logger.NewLogger().WithTestConfig()
+			log.Init()
+			tdb, err := test.NewTestDatabase()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
+			factory := service.NewStoreFactory(service.StoreFactoryInput{
+				Database: tdb.DB(), DatabaseType: model.DatabaseTypeSQLite,
+			})
+			identity, err := service.NewIdentityService(service.IdentityServiceInput{
+				Config: &cfg, Runtime: &runtime, StoreFactory: factory,
+			})
+			require.NoError(t, err)
+			sessions := service.NewSessionsService(service.SessionsServiceInput{
+				Config: &cfg, Runtime: &runtime, StoreFactory: factory, Identity: identity,
+			})
+			auth, err := service.NewAuthService(service.AuthServiceInput{
+				Config: &cfg, Runtime: &runtime, Log: log, Ding: ding.New(t.Context()),
+			})
+			require.NoError(t, err)
+
+			local, err := identity.Store(t.Context(), service.StoreIdentityParams{
+				Username: "totpuser", Email: "totpuser@example.com", Name: "Local User",
+				ProviderType: model.ProviderLocal, ProviderID: "local", ProviderUserID: "local:totpuser",
+			})
+			require.NoError(t, err)
+			linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
+				Username: "testuser", Email: "totpuser@example.com", Name: "Linked User",
+				ProviderType: model.ProviderOAuth, ProviderID: "github", ProviderUserID: "github-user",
+			})
+			require.NoError(t, err)
+			require.Equal(t, local.UserUUID, linked.UserUUID)
+			session, err := sessions.Create(t.Context(), local.UUID, model.SessionContext{
+				Local: model.SessionLocalContext{TOTPPending: true},
+			})
+			require.NoError(t, err)
+			pending, err := sessions.Get(t.Context(), session.UUID)
+			require.NoError(t, err)
+			profile, err := identity.Load(t.Context(), local.UUID)
+			require.NoError(t, err)
+			context, err := new(model.UserContext).NewFromSession(pending, profile)
+			require.NoError(t, err)
+			require.Equal(t, "testuser", context.GetUsername())
+
+			if tc.prelocked != "" {
+				require.NoError(t, auth.WithLoginAttempt(tc.prelocked, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+					for range cfg.Auth.LoginMaxRetries {
+						auth.RecordLoginAttempt(tc.prelocked, false, actions)
+					}
+					return nil
+				}))
+			}
+			require.NoError(t, auth.WithLoginAttempt("totpuser", func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+				for range tc.failures {
+					auth.RecordLoginAttempt("totpuser", false, actions)
+				}
+				return nil
+			}))
+
+			gin.SetMode(gin.TestMode)
+			router := gin.New()
+			router.Use(func(c *gin.Context) { c.Set("context", context) })
+			NewUserController(UserControllerInput{
+				Log: log, RuntimeConfig: &runtime, RouterGroup: router.Group("/api"),
+				AuthService: auth, Identity: identity, Sessions: sessions,
+			})
+			code, err := totp.GenerateCode(test.TestingTOTPSecret, time.Now())
+			require.NoError(t, err)
+			if tc.invalidCode {
+				code = "invalid"
+			}
+			body, err := json.Marshal(TotpRequest{Code: code})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/user/totp", strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: runtime.SessionCookieName, Value: session.UUID})
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+
+			require.Equal(t, tc.status, recorder.Code)
+			stored, err := sessions.Get(t.Context(), session.UUID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.status != http.StatusOK, stored.SessionContext.Local.TOTPPending)
+			require.NoError(t, auth.WithLoginAttempt("totpuser", func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+				locked, _ := auth.IsAccountLocked("totpuser", actions)
+				assert.Equal(t, tc.localLocked, locked)
+				return nil
+			}))
 		})
 	}
 }

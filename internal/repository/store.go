@@ -44,7 +44,7 @@ type Store interface {
 
 	// OIDC Consent
 	DeleteOIDCConsentByClientID(ctx context.Context, clientID string) error
-	GetOIDCConsentByUsernameAndClientID(ctx context.Context, arg GetOIDCConsentByUsernameAndClientIDParams) (OIDCConsent, error)
+	GetOIDCConsentByIdentityAndClientID(ctx context.Context, arg GetOIDCConsentByIdentityAndClientIDParams) (OIDCConsent, error)
 	ListOIDCConsents(ctx context.Context) ([]OIDCConsent, error)
 	UpsertOIDCConsent(ctx context.Context, arg UpsertOIDCConsentParams) (OIDCConsent, error)
 }

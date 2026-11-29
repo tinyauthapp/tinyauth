@@ -375,8 +375,10 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 		return
 	}
 
-	if !context.TOTPPending() {
-		controller.log.App.Warn().Str("username", context.GetUsername()).Msg("TOTP verification attempt without pending TOTP session")
+	username, err := context.GetAuthUsername()
+
+	if err != nil {
+		controller.log.App.Error().Err(err).Str("provider_user_id", context.GetProviderUserID()).Msg("Invalid provider user ID during TOTP verification")
 		c.JSON(401, gin.H{
 			"status":  401,
 			"message": "Unauthorized",
@@ -384,16 +386,25 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 		return
 	}
 
-	controller.log.App.Debug().Str("username", context.GetUsername()).Msg("TOTP verification attempt")
+	if !context.TOTPPending() {
+		controller.log.App.Warn().Str("username", username).Msg("TOTP verification attempt without pending TOTP session")
+		c.JSON(401, gin.H{
+			"status":  401,
+			"message": "Unauthorized",
+		})
+		return
+	}
+
+	controller.log.App.Debug().Str("username", username).Msg("TOTP verification attempt")
 
 	var user *model.LocalUser
 
-	err = controller.auth.WithLoginAttempt(context.GetUsername(), func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
-		isLocked, remaining := controller.auth.IsAccountLocked(context.GetUsername(), actions)
+	err = controller.auth.WithLoginAttempt(username, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+		isLocked, remaining := controller.auth.IsAccountLocked(username, actions)
 
 		if isLocked {
-			controller.log.App.Warn().Str("username", context.GetUsername()).Msg("Account is locked due to too many failed TOTP attempts")
-			controller.log.AuditLoginFailure(context.GetUsername(), "local", c.ClientIP(), "account locked")
+			controller.log.App.Warn().Str("username", username).Msg("Account is locked due to too many failed TOTP attempts")
+			controller.log.AuditLoginFailure(username, "local", c.ClientIP(), "account locked")
 			c.Writer.Header().Add("x-tinyauth-lock-locked", "true")
 			c.Writer.Header().Add("x-tinyauth-lock-reset", time.Now().Add(time.Duration(remaining)*time.Second).Format(time.RFC3339))
 			c.JSON(429, gin.H{
@@ -403,10 +414,10 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 			return fmt.Errorf("account locked")
 		}
 
-		user = controller.auth.GetLocalUser(context.GetUsername())
+		user = controller.auth.GetLocalUser(username)
 
 		if user == nil {
-			controller.log.App.Error().Str("username", context.GetUsername()).Msg("Local user not found during TOTP verification")
+			controller.log.App.Error().Str("username", username).Msg("Local user not found during TOTP verification")
 			c.JSON(401, gin.H{
 				"status":  401,
 				"message": "Unauthorized",
@@ -417,9 +428,9 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 		ok := totp.Validate(req.Code, user.TOTPSecret)
 
 		if !ok {
-			controller.log.App.Warn().Str("username", context.GetUsername()).Msg("Invalid TOTP code during verification attempt")
-			controller.auth.RecordLoginAttempt(context.GetUsername(), false, actions)
-			controller.log.AuditLoginFailure(context.GetUsername(), "local", c.ClientIP(), "invalid TOTP code")
+			controller.log.App.Warn().Str("username", username).Msg("Invalid TOTP code during verification attempt")
+			controller.auth.RecordLoginAttempt(username, false, actions)
+			controller.log.AuditLoginFailure(username, "local", c.ClientIP(), "invalid TOTP code")
 			c.JSON(401, gin.H{
 				"status":  401,
 				"message": "Unauthorized",
@@ -427,7 +438,7 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 			return fmt.Errorf("invalid TOTP code")
 		}
 
-		controller.auth.RecordLoginAttempt(context.GetUsername(), true, actions)
+		controller.auth.RecordLoginAttempt(username, true, actions)
 
 		return nil
 	})
@@ -443,7 +454,7 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 	})
 
 	if err != nil {
-		controller.log.App.Error().Err(err).Str("username", context.GetUsername()).Msg("Failed to update pending TOTP session after successful verification")
+		controller.log.App.Error().Err(err).Str("username", username).Msg("Failed to update pending TOTP session after successful verification")
 		c.JSON(500, gin.H{
 			"status":  500,
 			"message": "Internal Server Error",
@@ -459,8 +470,8 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 
 	http.SetCookie(c.Writer, cookie)
 
-	controller.log.App.Info().Str("username", context.GetUsername()).Msg("TOTP verification successful, login complete")
-	controller.log.AuditLoginSuccess(context.GetUsername(), "local", c.ClientIP())
+	controller.log.App.Info().Str("username", username).Msg("TOTP verification successful, login complete")
+	controller.log.AuditLoginSuccess(username, "local", c.ClientIP())
 
 	c.JSON(200, gin.H{
 		"status":  200,
@@ -503,7 +514,7 @@ func (controller *UserController) tailscaleHandler(c *gin.Context) {
 		Name:           context.Tailscale.Name,
 		ProviderID:     "tailscale",
 		ProviderType:   model.ProviderTailscale,
-		ProviderUserID: context.GetDistinctUserID(),
+		ProviderUserID: context.GetProviderUserID(),
 		IdentityContext: model.IdentityContext{
 			Tailscale: model.IdentityTailscaleContext{
 				NodeName: context.Tailscale.NodeName,

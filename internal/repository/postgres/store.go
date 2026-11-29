@@ -100,8 +100,8 @@ func (s *Store) GetIdentityByUUID(ctx context.Context, uuid string) (repository.
 	return repository.Identity(r), nil
 }
 
-func (s *Store) GetOIDCConsentByUsernameAndClientID(ctx context.Context, arg repository.GetOIDCConsentByUsernameAndClientIDParams) (repository.OIDCConsent, error) {
-	r, err := s.q.GetOIDCConsentByUsernameAndClientID(ctx, GetOIDCConsentByUsernameAndClientIDParams(arg))
+func (s *Store) GetOIDCConsentByIdentityAndClientID(ctx context.Context, arg repository.GetOIDCConsentByIdentityAndClientIDParams) (repository.OIDCConsent, error) {
+	r, err := s.q.GetOIDCConsentByIdentityAndClientID(ctx, GetOIDCConsentByIdentityAndClientIDParams(arg))
 	if err != nil {
 		return repository.OIDCConsent{}, mapErr(err)
 	}
