@@ -200,6 +200,18 @@ func (controller *OIDCController) authorize(c *gin.Context) {
 		}
 	}
 
+	if err == nil && userContext.Provider == model.ProviderBasicAuth {
+		controller.authorizeError(c, authorizeErrorParams{
+			err:           errors.New("invalid_request"),
+			reason:        "Invalid request",
+			reasonPublic:  "The user is authenticated with basic auth",
+			callback:      req.RedirectURI,
+			callbackError: "invalid_request",
+			state:         req.State,
+		})
+		return
+	}
+
 	if (err != nil || !userContext.Authenticated) && slices.Contains(prompts, service.OIDCPromptNone) {
 		controller.authorizeError(c, authorizeErrorParams{
 			err:           errors.New("user not logged in"),

@@ -75,7 +75,8 @@ type IdentityOAuthContext struct {
 }
 
 type IdentityLDAPContext struct {
-	Groups []string `json:"groups"`
+	Groups   []string `json:"groups"`
+	Username string   `json:"username"`
 }
 
 type IdentityTailscaleContext struct {

@@ -125,7 +125,7 @@ func (auth *AuthService) SearchUser(username string) (*model.UserSearch, error) 
 	}
 
 	if auth.ldap != nil {
-		res, err := auth.ldap.LookupUser(username, LDAPLookupTypeUID)
+		res, err := auth.ldap.LookupUser(username)
 
 		if err != nil {
 			if errors.Is(err, ErrLDAPMultipleUsers) || errors.Is(err, ErrLDAPNoUsers) {
@@ -155,11 +155,11 @@ func (auth *AuthService) GetLocalUser(username string) *model.LocalUser {
 	return nil
 }
 
-func (auth *AuthService) GetLDAPUser(userDN string) (*model.LDAPUser, error) {
+func (auth *AuthService) GetLDAPUser(username string) (*model.LDAPUser, error) {
 	if auth.ldap == nil {
 		return nil, errors.New("ldap service not configured")
 	}
-	res, err := auth.ldap.LookupUser(userDN, LDAPLookupTypeDN)
+	res, err := auth.ldap.LookupUser(username)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ldap user: %w", err)
 	}

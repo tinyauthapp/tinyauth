@@ -224,7 +224,7 @@ func (m *ContextMiddleware) cookieAuth(ctx context.Context, uuid string, ip stri
 
 		userContext.Tailscale = tailscaleContext
 	case model.ProviderLDAP:
-		user, err := m.auth.GetLDAPUser(userContext.GetProviderUserID())
+		user, err := m.auth.GetLDAPUser(userContext.LDAP.LookupUsername)
 
 		if err != nil {
 			return nil, nil, fmt.Errorf("error retrieving ldap user details: %w", err)

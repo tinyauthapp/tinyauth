@@ -192,6 +192,39 @@ func TestOIDCController(t *testing.T) {
 			},
 		},
 		{
+			description: "Authorize rejects Basic Auth",
+			middlewares: []gin.HandlerFunc{
+				func(c *gin.Context) {
+					c.Set("context", &model.UserContext{
+						Authenticated: true,
+						Provider:      model.ProviderBasicAuth,
+						Local: &model.LocalContext{BaseContext: model.BaseContext{
+							ProviderUserID: "local:testuser", Username: "testuser",
+						}},
+					})
+				},
+			},
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				q := url.Values{}
+				q.Set("scope", "openid profile")
+				q.Set("response_type", "code")
+				q.Set("client_id", "some-client-id")
+				q.Set("redirect_uri", "https://test.example.com/callback")
+				q.Set("state", "state-basic")
+
+				req := httptest.NewRequest("GET", "/authorize?"+q.Encode(), nil)
+				router.ServeHTTP(recorder, req)
+
+				require.Equal(t, http.StatusFound, recorder.Code)
+				location, err := url.Parse(recorder.Header().Get("Location"))
+				require.NoError(t, err)
+				assert.Equal(t, "test.example.com", location.Host)
+				assert.Equal(t, "/callback", location.Path)
+				assert.Equal(t, "invalid_request", location.Query().Get("error"))
+				assert.Equal(t, "state-basic", location.Query().Get("state"))
+			},
+		},
+		{
 			description: "Authorize does not skip the consent screen even when consent was already granted",
 			middlewares: []gin.HandlerFunc{authedUser},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {

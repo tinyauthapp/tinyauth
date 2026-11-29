@@ -14,6 +14,8 @@ import (
 	"github.com/tinyauthapp/tinyauth/internal/repository/postgres"
 	"github.com/tinyauthapp/tinyauth/internal/repository/sqlite"
 	"go.uber.org/dig"
+	modernsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type StoreFactoryDBTX interface {
@@ -89,7 +91,14 @@ func (f *StoreFactory) ProvideTransaction(ctx context.Context, cb func(store rep
 	_, err := backoff.Retry(ctx, func() (any, error) {
 		err := attempt()
 		var pgErr *pgconn.PgError
-		if err != nil && (!errors.As(err, &pgErr) || pgErr.Code != "40001") {
+		retryable := errors.As(err, &pgErr) && pgErr.Code == "40001"
+		if sqliteErr, ok := errors.AsType[*modernsqlite.Error](err); ok {
+			switch sqliteErr.Code() & 0xff {
+			case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
+				retryable = true
+			}
+		}
+		if err != nil && !retryable {
 			return nil, backoff.Permanent(fmt.Errorf("failed to execute transaction: %w", err))
 		}
 		return nil, err

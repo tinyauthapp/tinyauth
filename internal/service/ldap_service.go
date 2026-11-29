@@ -24,22 +24,11 @@ var (
 	ErrLDAPMultipleUsers = errors.New("multiple users found")
 )
 
-type LDAPLookupType string
-
-const (
-	LDAPLookupTypeDN  LDAPLookupType = "dn"
-	LDAPLookupTypeUID LDAPLookupType = "uid"
-)
-
 type LDAPCacheEntry struct {
+	DN     string
 	CN     string
 	Email  string
 	Groups []string
-}
-
-type LDAPUserLookupResult struct {
-	LDAPCacheEntry
-	DN string
 }
 
 type LDAPService struct {
@@ -157,18 +146,23 @@ func NewLDAPService(i LDAPServiceInput) (*LDAPService, error) {
 	return ldap, nil
 }
 
-func (l *LDAPService) LookupUser(filter string, lookupType LDAPLookupType) (*LDAPUserLookupResult, error) {
+func (l *LDAPService) LookupUser(filter string) (*LDAPCacheEntry, error) {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 
-	if lookupType == LDAPLookupTypeDN {
-		entry, ok := l.cacheLookupByDN(filter)
-		if ok {
-			return entry, nil
-		}
+	entry, ok := l.caches.users.Get(filter)
+
+	if ok {
+		return &entry, nil
 	}
 
-	userSearch, err := l.conn.Search(l.getUserSR(filter, lookupType))
+	userSearch, err := l.conn.Search(ldapgo.NewSearchRequest(
+		l.config.LDAP.BaseDN,
+		ldapgo.ScopeWholeSubtree, ldapgo.NeverDerefAliases, 0, 0, false,
+		strings.Replace(l.config.LDAP.SearchFilter, "%s", ldapgo.EscapeFilter(filter), 1),
+		[]string{"dn", "mail", "cn"},
+		nil,
+	))
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to lookup user: %w", err)
@@ -218,51 +212,18 @@ func (l *LDAPService) LookupUser(filter string, lookupType LDAPLookupType) (*LDA
 		groups = append(groups, parts.RDNs[0].Attributes[0].Value)
 	}
 
-	res := &LDAPUserLookupResult{
-		DN: dn,
-		LDAPCacheEntry: LDAPCacheEntry{
-			CN:     name,
-			Email:  email,
-			Groups: groups,
-		},
+	res := &LDAPCacheEntry{
+		DN:     dn,
+		CN:     name,
+		Email:  email,
+		Groups: groups,
 	}
 
 	// The config option should just be UserTTL but since we have this old option
 	// everyone already uses, why break?
-	l.caches.users.Set(dn, res.LDAPCacheEntry, time.Duration(l.config.LDAP.GroupCacheTTL)*time.Second)
+	l.caches.users.Set(filter, *res, time.Duration(l.config.LDAP.GroupCacheTTL)*time.Second)
 
 	return res, nil
-}
-
-func (l *LDAPService) getUserSR(filter string, lookupType LDAPLookupType) *ldapgo.SearchRequest {
-	if lookupType == LDAPLookupTypeDN {
-		return ldapgo.NewSearchRequest(
-			ldapgo.EscapeFilter(filter),
-			ldapgo.ScopeBaseObject, ldapgo.NeverDerefAliases, 0, 0, false,
-			"(objectClass=*)",
-			[]string{"dn", "mail", "cn"},
-			nil,
-		)
-	}
-
-	return ldapgo.NewSearchRequest(
-		l.config.LDAP.BaseDN,
-		ldapgo.ScopeWholeSubtree, ldapgo.NeverDerefAliases, 0, 0, false,
-		strings.Replace(l.config.LDAP.SearchFilter, "%s", ldapgo.EscapeFilter(filter), 1),
-		[]string{"dn", "mail", "cn"},
-		nil,
-	)
-}
-
-func (l *LDAPService) cacheLookupByDN(dn string) (*LDAPUserLookupResult, bool) {
-	entry, ok := l.caches.users.Get(dn)
-	if !ok {
-		return nil, false
-	}
-	return &LDAPUserLookupResult{
-		LDAPCacheEntry: entry,
-		DN:             dn,
-	}, true
 }
 
 func (l *LDAPService) GetUserCount() (int, error) {

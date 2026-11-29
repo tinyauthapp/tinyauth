@@ -207,7 +207,8 @@ func (controller *UserController) loginHandler(c *gin.Context) {
 			ProviderUserID: user.DN,
 			IdentityContext: model.IdentityContext{
 				LDAP: model.IdentityLDAPContext{
-					Groups: user.Groups,
+					Groups:   user.Groups,
+					Username: req.Username,
 				},
 			},
 		}

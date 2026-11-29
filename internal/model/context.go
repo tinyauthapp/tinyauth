@@ -88,6 +88,9 @@ type OAuthContext struct {
 type LDAPContext struct {
 	BaseContext
 	Groups []string
+	// LookupUsername is the username used during the original lookup;
+	// it may be different from the username in the identity.
+	LookupUsername string
 }
 
 type TailscaleContext struct {
@@ -167,6 +170,8 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 				Name:           identity.Name,
 				Email:          identity.Email,
 			},
+			Groups:         identity.IdentityContext.LDAP.Groups,
+			LookupUsername: identity.IdentityContext.LDAP.Username,
 		}
 	case ProviderTailscale:
 		c.Provider = ProviderTailscale
@@ -177,6 +182,7 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 				Name:           identity.Name,
 				Email:          identity.Email,
 			},
+			NodeName: identity.IdentityContext.Tailscale.NodeName,
 		}
 	case ProviderOAuth:
 		c.Provider = ProviderOAuth
