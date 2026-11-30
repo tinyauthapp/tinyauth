@@ -20,8 +20,10 @@ import (
 )
 
 var (
-	ErrLDAPNoUsers       = errors.New("no users found")
-	ErrLDAPMultipleUsers = errors.New("multiple users found")
+	ErrLDAPNoUsers            = errors.New("no users found")
+	ErrLDAPMultipleUsers      = errors.New("multiple users found")
+	ErrLDAPInvalidCredentials = errors.New("invalid credentials")
+	errLDAPConnBroken         = errors.New("ldap connection unavailable until reconnect")
 )
 
 type LDAPCacheEntry struct {
@@ -38,6 +40,7 @@ type LDAPService struct {
 
 	conn   *ldapgo.Conn
 	mutex  sync.RWMutex
+	broken bool // guarded by mutex; cleared after reconnecting and binding as the service
 	cert   *tls.Certificate
 	bindPw string
 
@@ -96,8 +99,9 @@ func NewLDAPService(i LDAPServiceInput) (*LDAPService, error) {
 
 	if err != nil {
 		// 3s + 4.5s (3x1.5) = ~6.75-8.25s total wait time before giving up
-		err = ldap.reconnect(3 * time.Second)
-		return nil, fmt.Errorf("failed to connect to ldap server: %w", err)
+		if err := ldap.reconnect(3 * time.Second); err != nil {
+			return nil, fmt.Errorf("failed to connect to ldap server: %w", err)
+		}
 	}
 
 	i.Ding.Go(func(ctx context.Context) {
@@ -149,6 +153,9 @@ func NewLDAPService(i LDAPServiceInput) (*LDAPService, error) {
 func (l *LDAPService) LookupUser(filter string) (*LDAPCacheEntry, error) {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
+	if l.broken {
+		return nil, errLDAPConnBroken
+	}
 
 	entry, ok := l.caches.users.Get(filter)
 
@@ -229,6 +236,9 @@ func (l *LDAPService) LookupUser(filter string) (*LDAPCacheEntry, error) {
 func (l *LDAPService) GetUserCount() (int, error) {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
+	if l.broken {
+		return 0, errLDAPConnBroken
+	}
 
 	searchResult, err := l.conn.Search(ldapgo.NewSearchRequest(
 		l.config.LDAP.BaseDN,
@@ -244,18 +254,26 @@ func (l *LDAPService) GetUserCount() (int, error) {
 	return len(searchResult.Entries), nil
 }
 
-func (l *LDAPService) BindService() error {
+func (l *LDAPService) EnsureBind(userDN string, password string) error {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
-	return l.bindServiceCallback()
-}
+	if l.broken {
+		return errLDAPConnBroken
+	}
 
-func (l *LDAPService) Bind(userDN string, password string) error {
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
 	err := l.conn.Bind(userDN, password)
+	if rebindErr := l.bindService(); rebindErr != nil {
+		l.broken = true
+		return fmt.Errorf("failed to bind to ldap service account: %w", rebindErr)
+	}
 	if err != nil {
-		return err
+		l.log.App.Debug().Err(err).Msg("LDAP bind failed, possibly due to wrong password")
+
+		if ldapgo.IsErrorWithCode(err, ldapgo.LDAPResultInvalidCredentials) || ldapgo.IsErrorWithCode(err, ldapgo.ErrorEmptyPassword) {
+			return ErrLDAPInvalidCredentials
+		}
+
+		return fmt.Errorf("failed to bind: %w", err)
 	}
 	return nil
 }
@@ -264,8 +282,10 @@ func (l *LDAPService) connect() (*ldapgo.Conn, error) {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 
+	l.broken = true
 	if l.conn != nil {
 		_ = l.conn.Close()
+		l.conn = nil
 	}
 
 	var conn *ldapgo.Conn
@@ -294,14 +314,17 @@ func (l *LDAPService) connect() (*ldapgo.Conn, error) {
 
 	l.conn = conn
 
-	err = l.bindServiceCallback()
+	err = l.bindService()
 	if err != nil {
+		_ = l.conn.Close()
+		l.conn = nil
 		return nil, err
 	}
+	l.broken = false
 	return l.conn, nil
 }
 
-func (l *LDAPService) bindServiceCallback() error {
+func (l *LDAPService) bindService() error {
 	if l.cert != nil {
 		return l.conn.ExternalBind()
 	}
@@ -317,18 +340,20 @@ func (l *LDAPService) bindServiceCallback() error {
 func (l *LDAPService) heartbeat() error {
 	l.log.App.Debug().Msg("Performing LDAP connection heartbeat")
 
-	searchRequest := ldapgo.NewSearchRequest(
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	if l.broken {
+		return errLDAPConnBroken
+	}
+	_, err := l.conn.Search(ldapgo.NewSearchRequest(
 		"",
 		ldapgo.ScopeBaseObject, ldapgo.NeverDerefAliases, 0, 0, false,
 		"(objectClass=*)",
 		[]string{},
 		nil,
-	)
-
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
-	_, err := l.conn.Search(searchRequest)
+	))
 	if err != nil {
+		l.broken = true
 		return err
 	}
 

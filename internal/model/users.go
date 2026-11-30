@@ -1,17 +1,17 @@
 package model
 
-type UserSearchType int
+type UserType int
 
 const (
-	UserLocal UserSearchType = iota
-	UserLDAP
+	UserTypeLocal UserType = iota
+	UserTypeLDAP
 )
 
-func (t UserSearchType) String() string {
+func (t UserType) String() string {
 	switch t {
-	case UserLocal:
+	case UserTypeLocal:
 		return "local"
-	case UserLDAP:
+	case UserTypeLDAP:
 		return "ldap"
 	}
 	return "unknown"
@@ -31,7 +31,8 @@ type LocalUser struct {
 	Attributes UserAttributes
 }
 
-type UserSearch struct {
-	Username string
-	Type     UserSearchType
+type User struct {
+	Type  UserType
+	Local *LocalUser
+	LDAP  *LDAPUser
 }

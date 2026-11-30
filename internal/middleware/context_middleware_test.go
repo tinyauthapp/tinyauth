@@ -27,10 +27,10 @@ func TestContextMiddleware(t *testing.T) {
 
 	colonPasswd, err := bcrypt.GenerateFromPassword([]byte("pa:ss"), bcrypt.DefaultCost)
 	require.NoError(t, err)
-	runtime.LocalUsers = append(runtime.LocalUsers, model.LocalUser{
+	runtime.LocalUsers["colonuser"] = model.LocalUser{
 		Username: "colonuser",
 		Password: string(colonPasswd),
-	})
+	}
 
 	type runArgs struct {
 		do          func(req *http.Request) (*model.UserContext, *httptest.ResponseRecorder)
@@ -409,6 +409,8 @@ func TestContextMiddleware(t *testing.T) {
 }
 
 func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
 	testCases := []struct {
 		description string
 		id          string
@@ -467,11 +469,15 @@ func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			context, cookie, err := middleware.cookieAuth(t.Context(), session.UUID, "192.0.2.1")
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/test", nil)
+			context, err := middleware.cookieAuth(c, session.UUID)
+			cookies := recorder.Result().Cookies()
 			if tc.errContains != "" {
 				require.ErrorContains(t, err, tc.errContains)
 				assert.Nil(t, context)
-				assert.Nil(t, cookie)
+				assert.Empty(t, cookies)
 				return
 			}
 			require.NoError(t, err)
@@ -480,10 +486,11 @@ func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
 			assert.Equal(t, tc.id, context.GetProviderUserID())
 			assert.Equal(t, !tc.pending, context.Authenticated)
 			if tc.pending {
-				assert.Nil(t, cookie)
+				assert.Empty(t, cookies)
 			} else {
-				require.NotNil(t, cookie)
-				assert.Equal(t, session.UUID, cookie.Value)
+				require.Len(t, cookies, 1)
+				assert.Equal(t, runtime.SessionCookieName, cookies[0].Name)
+				assert.Equal(t, session.UUID, cookies[0].Value)
 				assert.Equal(t, "Alice Smith", context.Local.Attributes.Name)
 				assert.Equal(t, "alice@example.com", context.Local.Attributes.Email)
 			}

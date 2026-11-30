@@ -22,6 +22,7 @@ func (app *BootstrapApp) setupRouter() error {
 	gin.SetMode(gin.ReleaseMode)
 
 	engine := gin.New()
+	engine.ContextWithFallback = true
 	engine.Use(gin.Recovery())
 
 	if len(app.config.Auth.TrustedProxies) > 0 {

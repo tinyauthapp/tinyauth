@@ -43,6 +43,13 @@ func NewSessionsService(i SessionsServiceInput) *SessionsService {
 	}
 }
 
+func (s *SessionsService) capExpiry(createdAt, expiresAt int64) int64 {
+	if limit := s.config.Auth.SessionMaxLifetime; limit > 0 {
+		return min(expiresAt, createdAt+int64(limit))
+	}
+	return expiresAt
+}
+
 func (s *SessionsService) Create(ctx context.Context, identityUUID string, sessionContext model.SessionContext) (repository.Session, error) {
 	// validate that the identity exists
 	_, err := s.identity.Load(ctx, identityUUID)
@@ -52,12 +59,11 @@ func (s *SessionsService) Create(ctx context.Context, identityUUID string, sessi
 	}
 
 	u := uuid.New()
-	createdAt := time.Now()
-
-	expiresAt := createdAt.Add(time.Duration(s.config.Auth.SessionExpiry) * time.Second)
+	createdAt := time.Now().Unix()
+	lifetime := s.config.Auth.SessionExpiry
 
 	if sessionContext.Local.TOTPPending {
-		expiresAt = createdAt.Add(time.Duration(3600) * time.Second)
+		lifetime = int(time.Hour / time.Second)
 	}
 
 	contextJSON, err := json.Marshal(sessionContext)
@@ -75,8 +81,8 @@ func (s *SessionsService) Create(ctx context.Context, identityUUID string, sessi
 	session, err := store.CreateSession(ctx, repository.CreateSessionParams{
 		UUID:         u.String(),
 		IdentityUUID: identityUUID,
-		ExpiresAt:    expiresAt.Unix(),
-		CreatedAt:    createdAt.Unix(),
+		ExpiresAt:    s.capExpiry(createdAt, createdAt+int64(lifetime)),
+		CreatedAt:    createdAt,
 		ContextJSON:  string(contextJSON),
 	})
 
@@ -105,7 +111,11 @@ func (s *SessionsService) Refresh(ctx context.Context, uuid string) (repository.
 		}, fmt.Errorf("failed to get session: %w", err)
 	}
 
-	t := time.Now()
+	now := time.Now().Unix()
+	expiresAt := s.capExpiry(session.CreatedAt, session.ExpiresAt)
+	if expiresAt <= now {
+		return repository.Session{}, ErrSessionNotFound
+	}
 
 	refreshThreshold := int64(time.Hour.Seconds())
 
@@ -113,22 +123,16 @@ func (s *SessionsService) Refresh(ctx context.Context, uuid string) (repository.
 		refreshThreshold = int64(s.config.Auth.SessionExpiry / 2)
 	}
 
-	if int64(time.Unix(session.ExpiresAt, 0).Sub(t).Seconds()) > refreshThreshold {
-		return session, nil
+	if expiresAt-now <= refreshThreshold {
+		expiresAt = s.capExpiry(session.CreatedAt, expiresAt+refreshThreshold)
 	}
-
-	expiresAt := time.Unix(session.ExpiresAt, 0).Add(time.Duration(refreshThreshold) * time.Second)
-
-	if s.config.Auth.SessionMaxLifetime > 0 {
-		maxExpiresAt := time.Unix(session.CreatedAt, 0).Add(time.Duration(s.config.Auth.SessionMaxLifetime) * time.Second)
-		if expiresAt.After(maxExpiresAt) {
-			expiresAt = maxExpiresAt
-		}
+	if expiresAt == session.ExpiresAt {
+		return session, nil
 	}
 
 	session, err = store.UpdateSessionByUUID(ctx, repository.UpdateSessionByUUIDParams{
 		UUID:        session.UUID,
-		ExpiresAt:   expiresAt.Unix(),
+		ExpiresAt:   expiresAt,
 		ContextJSON: session.ContextJSON,
 	})
 
@@ -173,7 +177,8 @@ func (s *SessionsService) Get(ctx context.Context, uuid string) (model.SessionGe
 		return model.SessionGetResult{}, fmt.Errorf("failed to get session: %w", err)
 	}
 
-	if session.ExpiresAt < time.Now().Unix() {
+	session.ExpiresAt = s.capExpiry(session.CreatedAt, session.ExpiresAt)
+	if session.ExpiresAt <= time.Now().Unix() {
 		return model.SessionGetResult{}, ErrSessionNotFound
 	}
 
@@ -199,7 +204,7 @@ func (s *SessionsService) Update(ctx context.Context, uuid string, sessionContex
 
 	expiresAt := current.Session.ExpiresAt
 	if current.SessionContext.Local.TOTPPending && !sessionContext.Local.TOTPPending {
-		expiresAt = time.Now().Add(time.Duration(s.config.Auth.SessionExpiry) * time.Second).Unix()
+		expiresAt = s.capExpiry(current.Session.CreatedAt, time.Now().Unix()+int64(s.config.Auth.SessionExpiry))
 	}
 
 	contextJSON, err := json.Marshal(sessionContext)

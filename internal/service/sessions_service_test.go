@@ -16,19 +16,18 @@ func TestSessionsService_Create(t *testing.T) {
 	type testCase struct {
 		description string
 		context     model.SessionContext
+		maxLifetime time.Duration
 		lifetime    time.Duration
 		missing     bool
 	}
 
+	pending := model.SessionContext{Local: model.SessionLocalContext{TOTPPending: true}}
 	testCases := []testCase{
-		{description: "configured expiry", lifetime: 2 * time.Hour},
-		{
-			description: "pending TOTP",
-			context: model.SessionContext{
-				Local: model.SessionLocalContext{TOTPPending: true},
-			},
-			lifetime: time.Hour,
-		},
+		{description: "configured expiry without maximum", lifetime: 2 * time.Hour},
+		{description: "configured expiry capped", maxLifetime: time.Hour, lifetime: time.Hour},
+		{description: "pending TOTP without maximum", context: pending, lifetime: time.Hour},
+		{description: "pending TOTP capped", context: pending, maxLifetime: 30 * time.Minute, lifetime: 30 * time.Minute},
+		{description: "pending TOTP expires before maximum", context: pending, maxLifetime: 3 * time.Hour, lifetime: time.Hour},
 		{description: "missing identity", missing: true},
 	}
 
@@ -36,6 +35,7 @@ func TestSessionsService_Create(t *testing.T) {
 		t.Run(tc.description, func(t *testing.T) {
 			cfg, runtime := test.CreateTestConfigs(t)
 			cfg.Auth.SessionExpiry = 7200
+			cfg.Auth.SessionMaxLifetime = int(tc.maxLifetime / time.Second)
 			tdb, err := test.NewTestDatabase()
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
@@ -92,6 +92,8 @@ func TestSessionsService_Get(t *testing.T) {
 	type testCase struct {
 		description string
 		expiresIn   time.Duration
+		maxLifetime time.Duration
+		capped      bool
 		contextJSON string
 		context     model.SessionContext
 		missing     bool
@@ -99,7 +101,15 @@ func TestSessionsService_Get(t *testing.T) {
 	}
 
 	testCases := []testCase{
-		{description: "active session", expiresIn: time.Hour, contextJSON: `{}`},
+		{description: "active session without maximum", expiresIn: time.Hour, contextJSON: `{}`},
+		{
+			description: "active session with overlong stored expiry", expiresIn: 2 * time.Hour,
+			maxLifetime: 3 * time.Hour, capped: true, contextJSON: `{}`,
+		},
+		{
+			description: "absolute deadline reached despite future stored expiry", expiresIn: time.Hour,
+			maxLifetime: 2 * time.Hour, contextJSON: `{}`, expectErr: ErrSessionNotFound,
+		},
 		{
 			description: "pending TOTP", expiresIn: 30 * time.Minute,
 			contextJSON: `{"local":{"totp_pending":true}}`,
@@ -117,6 +127,7 @@ func TestSessionsService_Get(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
 			cfg, runtime := test.CreateTestConfigs(t)
+			cfg.Auth.SessionMaxLifetime = int(tc.maxLifetime / time.Second)
 			tdb, err := test.NewTestDatabase()
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
@@ -156,6 +167,9 @@ func TestSessionsService_Get(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+			if tc.capped {
+				original.ExpiresAt = original.CreatedAt + int64(tc.maxLifetime/time.Second)
+			}
 			assert.Equal(t, model.SessionGetResult{
 				Session: original, SessionContext: tc.context,
 			}, session)
@@ -172,6 +186,7 @@ func TestSessionsService_Refresh(t *testing.T) {
 		remaining   time.Duration
 		extension   time.Duration
 		missing     bool
+		expectErr   error
 	}
 
 	testCases := []testCase{
@@ -207,7 +222,15 @@ func TestSessionsService_Refresh(t *testing.T) {
 			description: "already at lifetime cap", expiry: 2 * time.Hour, maxLifetime: 3 * time.Hour,
 			age: 160 * time.Minute, remaining: 20 * time.Minute,
 		},
-		{description: "missing session", expiry: 2 * time.Hour, missing: true},
+		{
+			description: "overlong stored expiry outside refresh window", expiry: 2 * time.Hour, maxLifetime: 4 * time.Hour,
+			age: 2 * time.Hour, remaining: 3 * time.Hour, extension: -time.Hour,
+		},
+		{
+			description: "past lifetime despite future stored expiry", expiry: 2 * time.Hour, maxLifetime: 3 * time.Hour,
+			age: 4 * time.Hour, remaining: 2 * time.Hour, expectErr: ErrSessionNotFound,
+		},
+		{description: "missing session", expiry: 2 * time.Hour, missing: true, expectErr: ErrSessionNotFound},
 	}
 
 	for _, tc := range testCases {
@@ -248,8 +271,8 @@ func TestSessionsService_Refresh(t *testing.T) {
 			}
 
 			session, err := svc.Refresh(t.Context(), "session")
-			if tc.missing {
-				require.ErrorIs(t, err, ErrSessionNotFound)
+			if tc.expectErr != nil {
+				require.ErrorIs(t, err, tc.expectErr)
 				assert.Empty(t, session)
 				return
 			}
@@ -271,6 +294,8 @@ func TestSessionsService_Update(t *testing.T) {
 		pending     bool
 		context     model.SessionContext
 		resetExpiry bool
+		maxLifetime time.Duration
+		capped      bool
 		missing     bool
 		expired     bool
 		expectErr   error
@@ -284,7 +309,10 @@ func TestSessionsService_Update(t *testing.T) {
 				Local: model.SessionLocalContext{TOTPPending: true},
 			},
 		},
-		{description: "TOTP completed", pending: true, resetExpiry: true},
+		{description: "TOTP completed without maximum", pending: true, resetExpiry: true},
+		{description: "TOTP completed well before maximum", pending: true, resetExpiry: true, maxLifetime: 3 * time.Hour},
+		{description: "TOTP completion capped from original creation", pending: true, maxLifetime: 2 * time.Hour, capped: true},
+		{description: "TOTP completion after absolute deadline", pending: true, maxLifetime: 30 * time.Minute, expectErr: ErrSessionNotFound},
 		{description: "missing session", missing: true, expectErr: ErrSessionNotFound},
 		{
 			description: "expired TOTP session", pending: true,
@@ -296,6 +324,7 @@ func TestSessionsService_Update(t *testing.T) {
 		t.Run(tc.description, func(t *testing.T) {
 			cfg, runtime := test.CreateTestConfigs(t)
 			cfg.Auth.SessionExpiry = 7200
+			cfg.Auth.SessionMaxLifetime = int(tc.maxLifetime / time.Second)
 			tdb, err := test.NewTestDatabase()
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
@@ -352,7 +381,9 @@ func TestSessionsService_Update(t *testing.T) {
 			assert.Equal(t, original.UUID, session.UUID)
 			assert.Equal(t, original.IdentityUUID, session.IdentityUUID)
 			assert.Equal(t, original.CreatedAt, session.CreatedAt)
-			if tc.resetExpiry {
+			if tc.capped {
+				assert.Equal(t, original.CreatedAt+int64(tc.maxLifetime/time.Second), session.ExpiresAt)
+			} else if tc.resetExpiry {
 				assert.GreaterOrEqual(t, session.ExpiresAt, before+int64(cfg.Auth.SessionExpiry))
 				assert.LessOrEqual(t, session.ExpiresAt, time.Now().Unix()+int64(cfg.Auth.SessionExpiry))
 			} else {

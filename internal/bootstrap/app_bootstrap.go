@@ -115,11 +115,18 @@ func (app *BootstrapApp) Setup() error {
 		return fmt.Errorf("failed to load users: %w", err)
 	}
 
+	app.runtime.LocalUsers = make(map[string]model.LocalUser)
+
 	if users != nil {
-		app.runtime.LocalUsers = *users
+		// Reverse the users slice so that the first username is the one
+		// that will be used, preserving the order of the users slice as it
+		// was in previous versions. Tinyauth should ideally reject duplicate usernames.
+		slices.Reverse(*users)
+		for _, u := range *users {
+			app.runtime.LocalUsers[u.Username] = u
+		}
 	} else {
 		log.App.Debug().Msg("No local users found, local authentication will not be available")
-		app.runtime.LocalUsers = []model.LocalUser{}
 	}
 
 	// load oauth whitelist

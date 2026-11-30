@@ -21,8 +21,17 @@ import (
 )
 
 var (
-	ErrUserNotFound = errors.New("user not found")
+	ErrUserNotFound        = errors.New("user not found")
+	ErrUserInvalidPassword = errors.New("invalid password")
 )
+
+type AccountLockedError struct {
+	Until time.Time
+}
+
+func (e AccountLockedError) Error() string {
+	return fmt.Sprintf("account locked until %s", e.Until.Format(time.RFC3339))
+}
 
 type LoginAttempt struct {
 	FailedAttempts int
@@ -116,43 +125,131 @@ func NewAuthService(i AuthServiceInput) (*AuthService, error) {
 
 // User management functions
 
-func (auth *AuthService) SearchUser(username string) (*model.UserSearch, error) {
-	if auth.GetLocalUser(username) != nil {
-		return &model.UserSearch{
-			Username: username,
-			Type:     model.UserLocal,
+func (auth *AuthService) resolveUser(username string) (*model.User, error) {
+	localUser := auth.GetLocalUser(username)
+
+	if localUser != nil {
+		return &model.User{
+			Type:  model.UserTypeLocal,
+			Local: localUser,
 		}, nil
 	}
 
-	if auth.ldap != nil {
-		res, err := auth.ldap.LookupUser(username)
+	if auth.ldap == nil {
+		return nil, ErrUserNotFound
+	}
 
-		if err != nil {
-			if errors.Is(err, ErrLDAPMultipleUsers) || errors.Is(err, ErrLDAPNoUsers) {
-				return nil, ErrUserNotFound
-			}
-			return nil, fmt.Errorf("failed to get ldap user: %w", err)
+	ldapUser, err := auth.ldap.LookupUser(username)
+
+	if err != nil {
+		if errors.Is(err, ErrLDAPNoUsers) {
+			return nil, ErrUserNotFound
+		}
+		if errors.Is(err, ErrLDAPMultipleUsers) {
+			return nil, fmt.Errorf("multiple ldap users found for username %s", username)
+		}
+		return nil, err
+	}
+
+	return &model.User{
+		Type: model.UserTypeLDAP,
+		LDAP: &model.LDAPUser{
+			DN:     ldapUser.DN,
+			Name:   ldapUser.CN,
+			Email:  ldapUser.Email,
+			Groups: ldapUser.Groups,
+		},
+	}, nil
+}
+
+func (auth *AuthService) verifyPassword(user model.User, password string) error {
+	switch user.Type {
+	case model.UserTypeLocal:
+		if user.Local == nil {
+			return ErrUserNotFound
 		}
 
-		return &model.UserSearch{
-			Username: res.DN,
-			Type:     model.UserLDAP,
-		}, nil
+		err := bcrypt.CompareHashAndPassword([]byte(user.Local.Password), []byte(password))
+
+		if err != nil {
+			if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+				return ErrUserInvalidPassword
+			}
+			return fmt.Errorf("failed to compare local user password: %w", err)
+		}
+
+		return nil
+	case model.UserTypeLDAP:
+		if user.LDAP == nil {
+			return ErrUserNotFound
+		}
+
+		err := auth.ldap.EnsureBind(user.LDAP.DN, password)
+
+		if err != nil {
+			if errors.Is(err, ErrLDAPInvalidCredentials) {
+				return ErrUserInvalidPassword
+			}
+			return fmt.Errorf("failed to bind to ldap user: %w", err)
+		}
+
+		return nil
+	default:
+		return errors.New("unknown user type")
+	}
+}
+
+func (auth *AuthService) Authenticate(username string, password string) (*model.User, error) {
+	user, err := auth.resolveUser(username)
+
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			_ = bcrypt.CompareHashAndPassword([]byte(auth.dummyHash), []byte(password))
+			return nil, err
+		}
+		return nil, fmt.Errorf("failed to resolve user: %w", err)
 	}
 
-	return nil, ErrUserNotFound
+	err = auth.WithLoginAttempt(username, func(actions cache.CacheStoreActions[LoginAttempt]) error {
+		locked, until := auth.IsAccountLocked(username, actions)
+
+		if locked {
+			return AccountLockedError{
+				Until: *until,
+			}
+		}
+
+		err = auth.verifyPassword(*user, password)
+
+		if err != nil {
+			if errors.Is(err, ErrUserInvalidPassword) {
+				auth.RecordLoginAttempt(username, false, actions)
+			}
+			return err
+		}
+
+		if user.Type == model.UserTypeLocal {
+			if user.Local.TOTPSecret != "" {
+				return nil
+			}
+		}
+
+		auth.RecordLoginAttempt(username, true, actions)
+		return nil
+	})
+
+	return user, err
 }
 
 func (auth *AuthService) GetLocalUser(username string) *model.LocalUser {
 	if auth.runtime.LocalUsers == nil {
 		return nil
 	}
-	for _, user := range auth.runtime.LocalUsers {
-		if user.Username == username {
-			return &user
-		}
+	user, ok := auth.runtime.LocalUsers[username]
+	if !ok {
+		return nil
 	}
-	return nil
+	return &user
 }
 
 func (auth *AuthService) GetLDAPUser(username string) (*model.LDAPUser, error) {
@@ -161,6 +258,12 @@ func (auth *AuthService) GetLDAPUser(username string) (*model.LDAPUser, error) {
 	}
 	res, err := auth.ldap.LookupUser(username)
 	if err != nil {
+		if errors.Is(err, ErrLDAPNoUsers) {
+			return nil, ErrUserNotFound
+		}
+		if errors.Is(err, ErrLDAPMultipleUsers) {
+			return nil, fmt.Errorf("multiple ldap users found for username %s", username)
+		}
 		return nil, fmt.Errorf("failed to get ldap user: %w", err)
 	}
 	return &model.LDAPUser{
@@ -171,62 +274,27 @@ func (auth *AuthService) GetLDAPUser(username string) (*model.LDAPUser, error) {
 	}, nil
 }
 
-func (auth *AuthService) CheckUserPassword(search model.UserSearch, password string) (err error) {
-	switch search.Type {
-	case model.UserLocal:
-		user := auth.GetLocalUser(search.Username)
-		if user == nil {
-			return ErrUserNotFound
-		}
-		return bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password))
-	case model.UserLDAP:
-		if auth.ldap != nil {
-			defer func() {
-				bindErr := auth.ldap.BindService()
-				if bindErr != nil {
-					if err != nil {
-						err = fmt.Errorf("failed to rebind to ldap service account: %w, original error: %w", bindErr, err)
-						return
-					}
-					err = fmt.Errorf("failed to rebind to ldap service account: %w", bindErr)
-				}
-			}()
-
-			err = auth.ldap.Bind(search.Username, password)
-			if err != nil {
-				return fmt.Errorf("failed to bind to ldap user: %w", err)
-			}
-
-			return nil
-		}
-	default:
-		return errors.New("unknown user search type")
-	}
-	return errors.New("user authentication failed")
-}
-
 func (auth *AuthService) DummyPasswordCheck(password string) {
 	_ = bcrypt.CompareHashAndPassword([]byte(auth.dummyHash), []byte(password))
 }
 
 // Account rate limiting
 
-func (auth *AuthService) IsAccountLocked(identifier string, actions cache.CacheStoreActions[LoginAttempt]) (bool, int) {
+func (auth *AuthService) IsAccountLocked(identifier string, actions cache.CacheStoreActions[LoginAttempt]) (bool, *time.Time) {
 	if !auth.rateLimitEnabled() {
-		return false, 0
+		return false, nil
 	}
 
 	attempt, exists := actions.Get(identifier)
 	if !exists {
-		return false, 0
+		return false, nil
 	}
 
 	if attempt.LockedUntil.After(time.Now()) {
-		remaining := int(time.Until(attempt.LockedUntil).Seconds())
-		return true, remaining
+		return true, &attempt.LockedUntil
 	}
 
-	return false, 0
+	return false, nil
 }
 
 func (auth *AuthService) RecordLoginAttempt(identifier string, success bool, actions cache.CacheStoreActions[LoginAttempt]) {

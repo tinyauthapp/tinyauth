@@ -12,7 +12,7 @@ type RuntimeConfig struct {
 	CookieDomain             string
 	SessionCookieName        string
 	OAuthFlowCookieName      string
-	LocalUsers               []LocalUser
+	LocalUsers               map[string]LocalUser
 	OAuthProviders           map[string]OAuthServiceConfig
 	OAuthWhitelist           []string
 	ConfiguredProviders      []Provider

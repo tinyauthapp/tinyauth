@@ -78,139 +78,98 @@ func (controller *UserController) loginHandler(c *gin.Context) {
 
 	controller.log.App.Debug().Str("username", req.Username).Msg("Login attempt")
 
-	var search *model.UserSearch
+	user, err := controller.auth.Authenticate(req.Username, req.Password)
 
-	err = controller.auth.WithLoginAttempt(req.Username, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
-		search, err = controller.auth.SearchUser(req.Username)
-
-		if err != nil {
-			if errors.Is(err, service.ErrUserNotFound) {
-				controller.auth.DummyPasswordCheck(req.Password)
-				controller.log.App.Warn().Str("username", req.Username).Msg("User not found during login attempt")
-				controller.log.AuditLoginFailure(req.Username, "unknown", c.ClientIP(), "user not found")
-				c.JSON(401, gin.H{
-					"status":  401,
-					"message": "Unauthorized",
-				})
-				return fmt.Errorf("user not found")
-			}
-			controller.log.App.Error().Err(err).Str("username", req.Username).Msg("Error searching for user during login attempt")
-			c.JSON(500, gin.H{
-				"status":  500,
-				"message": "Internal Server Error",
-			})
-			return fmt.Errorf("error searching for user")
-		}
-
-		isLocked, remaining := controller.auth.IsAccountLocked(req.Username, actions)
-
-		if isLocked {
-			controller.log.App.Warn().Str("username", req.Username).Msg("Account is locked due to too many failed login attempts")
-			controller.log.AuditLoginFailure(req.Username, search.Type.String(), c.ClientIP(), "account locked")
-			c.Writer.Header().Add("x-tinyauth-lock-locked", "true")
-			c.Writer.Header().Add("x-tinyauth-lock-reset", time.Now().Add(time.Duration(remaining)*time.Second).Format(time.RFC3339))
-			c.JSON(429, gin.H{
-				"status":  429,
-				"message": fmt.Sprintf("Too many failed login attempts. Try again in %d seconds", remaining),
-			})
-			return fmt.Errorf("account locked")
-		}
-
-		if err = controller.auth.CheckUserPassword(*search, req.Password); err != nil {
-			controller.log.App.Warn().Str("username", req.Username).Msg("Invalid password during login attempt")
-			controller.auth.RecordLoginAttempt(req.Username, false, actions)
-			controller.log.AuditLoginFailure(req.Username, search.Type.String(), c.ClientIP(), "invalid password")
+	if err != nil {
+		if errors.Is(err, service.ErrUserNotFound) {
+			controller.log.App.Warn().Str("username", req.Username).Msg("User not found during login attempt")
+			controller.log.AuditLoginFailure(req.Username, "unknown", c.ClientIP(), "user not found")
 			c.JSON(401, gin.H{
 				"status":  401,
 				"message": "Unauthorized",
 			})
-			return fmt.Errorf("invalid password")
+			return
 		}
-
-		return nil
-	})
-
-	if err != nil {
+		if locked, ok := errors.AsType[service.AccountLockedError](err); ok {
+			controller.log.App.Warn().Str("username", req.Username).Msg("Account is locked due to too many failed login attempts")
+			controller.log.AuditLoginFailure(req.Username, user.Type.String(), c.ClientIP(), "account locked")
+			c.Header("x-tinyauth-lock-locked", "true")
+			c.Header("x-tinyauth-lock-reset", locked.Until.Format(time.RFC3339))
+			c.JSON(429, gin.H{
+				"status":  429,
+				"message": fmt.Sprintf("Too many failed login attempts. Try again in %f seconds", locked.Until.Sub(time.Now()).Seconds()),
+			})
+			return
+		}
+		if errors.Is(err, service.ErrUserInvalidPassword) {
+			controller.log.App.Warn().Str("username", req.Username).Msg("Invalid password during login attempt")
+			controller.log.AuditLoginFailure(req.Username, user.Type.String(), c.ClientIP(), "invalid password")
+			c.JSON(401, gin.H{
+				"status":  401,
+				"message": "Unauthorized",
+			})
+			return
+		}
+		controller.log.App.Error().Err(err).Str("username", req.Username).Msg("Error while trying to authenticate user")
+		c.JSON(500, gin.H{
+			"status":  500,
+			"message": "Internal Server Error",
+		})
 		return
 	}
 
 	var identityParams service.StoreIdentityParams
 	var sessionContext model.SessionContext
 
-	switch search.Type {
-	case model.UserLocal:
-		user := controller.auth.GetLocalUser(search.Username)
-
-		if user == nil {
-			controller.log.App.Error().Str("username", search.Username).Msg("Local user not found after successful password verification")
-			c.JSON(401, gin.H{
-				"status":  401,
-				"message": "Unauthorized",
-			})
-			return
-		}
-
-		if user.TOTPSecret != "" {
+	switch user.Type {
+	case model.UserTypeLocal:
+		if user.Local.TOTPSecret != "" {
 			sessionContext.Local.TOTPPending = true
 		}
 
-		name := utils.Capitalize(user.Username)
-		if user.Attributes.Name != "" {
-			name = user.Attributes.Name
-		}
-
-		email := utils.CompileUserEmail(user.Username, controller.runtime.CookieDomain)
-		if user.Attributes.Email != "" {
-			email = user.Attributes.Email
-		}
-
 		identityParams = service.StoreIdentityParams{
-			Username:       user.Username,
-			Email:          email,
-			Name:           name,
+			Username:       user.Local.Username,
+			Name:           user.Local.Attributes.Name,
+			Email:          user.Local.Attributes.Email,
 			ProviderID:     "local",
 			ProviderType:   model.ProviderLocal,
-			ProviderUserID: "local:" + user.Username,
+			ProviderUserID: "local:" + user.Local.Username,
 			IdentityContext: model.IdentityContext{
 				Local: model.IdentityLocalContext{
-					Attributes: user.Attributes,
+					Attributes: user.Local.Attributes,
 				},
 			},
 		}
-	case model.UserLDAP:
-		user, err := controller.auth.GetLDAPUser(search.Username)
 
-		if err != nil {
-			controller.log.App.Error().Err(err).Str("username", search.Username).Msg("Error retrieving LDAP user after successful password verification")
-			c.JSON(401, gin.H{
-				"status":  401,
-				"message": "Unauthorized",
-			})
-			return
+		if identityParams.Name == "" {
+			identityParams.Name = utils.Capitalize(user.Local.Username)
 		}
 
-		if user == nil {
-			controller.log.App.Error().Str("username", search.Username).Msg("LDAP user not found after successful password verification")
-			c.JSON(401, gin.H{
-				"status":  401,
-				"message": "Unauthorized",
-			})
-			return
+		if identityParams.Email == "" {
+			identityParams.Email = utils.CompileUserEmail(user.Local.Username, controller.runtime.CookieDomain)
 		}
-
+	case model.UserTypeLDAP:
 		identityParams = service.StoreIdentityParams{
 			Username:       req.Username,
-			Email:          user.Email,
-			Name:           user.Name,
+			Email:          user.LDAP.Email,
+			Name:           user.LDAP.Name,
 			ProviderID:     "ldap",
 			ProviderType:   model.ProviderLDAP,
-			ProviderUserID: user.DN,
+			ProviderUserID: user.LDAP.DN,
 			IdentityContext: model.IdentityContext{
 				LDAP: model.IdentityLDAPContext{
-					Groups:   user.Groups,
+					Groups:   user.LDAP.Groups,
 					Username: req.Username,
 				},
 			},
+		}
+
+		if identityParams.Name == "" {
+			identityParams.Name = utils.Capitalize(req.Username)
+		}
+
+		if identityParams.Email == "" {
+			identityParams.Email = utils.CompileUserEmail(req.Username, controller.runtime.CookieDomain)
 		}
 	}
 
@@ -255,13 +214,7 @@ func (controller *UserController) loginHandler(c *gin.Context) {
 	}
 
 	controller.log.App.Info().Str("username", req.Username).Msg("Login successful")
-
-	controller.log.AuditLoginSuccess(req.Username, search.Type.String(), c.ClientIP())
-
-	_ = controller.auth.WithLoginAttempt(req.Username, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
-		controller.auth.RecordLoginAttempt(req.Username, true, actions)
-		return nil
-	})
+	controller.log.AuditLoginSuccess(req.Username, user.Type.String(), c.ClientIP())
 
 	c.JSON(200, gin.H{
 		"status":  200,
@@ -401,16 +354,16 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 	var user *model.LocalUser
 
 	err = controller.auth.WithLoginAttempt(username, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
-		isLocked, remaining := controller.auth.IsAccountLocked(username, actions)
+		locked, until := controller.auth.IsAccountLocked(username, actions)
 
-		if isLocked {
+		if locked {
 			controller.log.App.Warn().Str("username", username).Msg("Account is locked due to too many failed TOTP attempts")
 			controller.log.AuditLoginFailure(username, "local", c.ClientIP(), "account locked")
 			c.Writer.Header().Add("x-tinyauth-lock-locked", "true")
-			c.Writer.Header().Add("x-tinyauth-lock-reset", time.Now().Add(time.Duration(remaining)*time.Second).Format(time.RFC3339))
+			c.Writer.Header().Add("x-tinyauth-lock-reset", until.Format(time.RFC3339))
 			c.JSON(429, gin.H{
 				"status":  429,
-				"message": fmt.Sprintf("Too many failed TOTP attempts. Try again in %d seconds", remaining),
+				"message": fmt.Sprintf("Too many failed TOTP attempts. Try again in %f seconds", until.Sub(time.Now()).Seconds()),
 			})
 			return fmt.Errorf("account locked")
 		}

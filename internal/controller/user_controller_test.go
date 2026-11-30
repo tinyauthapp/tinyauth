@@ -612,7 +612,6 @@ func TestUserController_TOTPLinkedIdentity(t *testing.T) {
 		t.Run(tc.description, func(t *testing.T) {
 			cfg, runtime := test.CreateTestConfigs(t)
 			cfg.Auth.LinkingMode = "email"
-			runtime.LocalUsers[0].TOTPSecret = "JBSWY3DPEHPK3PXP"
 			log := logger.NewLogger().WithTestConfig()
 			log.Init()
 			tdb, err := test.NewTestDatabase()
@@ -652,9 +651,9 @@ func TestUserController_TOTPLinkedIdentity(t *testing.T) {
 			require.NoError(t, err)
 			profile, err := identity.Load(t.Context(), local.UUID)
 			require.NoError(t, err)
-			context, err := new(model.UserContext).NewFromSession(pending, profile)
+			ctx, err := new(model.UserContext).NewFromSession(pending, profile)
 			require.NoError(t, err)
-			require.Equal(t, "testuser", context.GetUsername())
+			require.Equal(t, "testuser", ctx.GetUsername())
 
 			if tc.prelocked != "" {
 				require.NoError(t, auth.WithLoginAttempt(tc.prelocked, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
@@ -673,7 +672,7 @@ func TestUserController_TOTPLinkedIdentity(t *testing.T) {
 
 			gin.SetMode(gin.TestMode)
 			router := gin.New()
-			router.Use(func(c *gin.Context) { c.Set("context", context) })
+			router.Use(func(c *gin.Context) { c.Set("context", ctx) })
 			NewUserController(UserControllerInput{
 				Log: log, RuntimeConfig: &runtime, RouterGroup: router.Group("/api"),
 				AuthService: auth, Identity: identity, Sessions: sessions,
