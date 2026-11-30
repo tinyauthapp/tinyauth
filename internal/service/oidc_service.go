@@ -40,11 +40,10 @@ var (
 )
 
 var (
-	ErrCodeExpired   = errors.New("code_expired")
-	ErrCodeNotFound  = errors.New("code_not_found")
 	ErrTokenNotFound = errors.New("token_not_found")
 	ErrTokenExpired  = errors.New("token_expired")
 	ErrInvalidClient = errors.New("invalid_client")
+	ErrOIDCBasicAuth = errors.New("basic auth is not supported for OIDC user authorization")
 )
 
 type OIDCPrompt string
@@ -932,16 +931,15 @@ func (service *OIDCService) hashAndEncodePKCE(codeVerifier string) string {
 
 // Non-legacy subjects are deterministic per provider identity and client, without database state.
 func (service *OIDCService) CreateSub(userContext model.UserContext, clientId string) (string, error) {
+	if userContext.IsBasicAuth() {
+		return "", ErrOIDCBasicAuth
+	}
 	if service.config.OIDC.LegacySubEnabled {
 		// Preserve the original username-based subject until the next breaking release.
 		return utils.GenerateUUID(fmt.Sprintf("%s:%s", userContext.GetUsername(), clientId)), nil
 	}
 
-	providerType := userContext.Provider
-	if providerType == model.ProviderBasicAuth {
-		providerType = model.ProviderLocal
-	}
-	if providerType == model.ProviderLocal {
+	if userContext.Provider == model.ProviderLocal {
 		if _, err := userContext.GetAuthUsername(); err != nil {
 			return "", err
 		}
@@ -955,7 +953,7 @@ func (service *OIDCService) CreateSub(userContext model.UserContext, clientId st
 		return "", errors.New("missing provider ID")
 	}
 
-	identity := fmt.Sprintf("%q:%q:%q:%q", providerUserID, providerID, providerType.String(), clientId)
+	identity := fmt.Sprintf("%q:%q:%q:%q", providerUserID, providerID, userContext.Provider.String(), clientId)
 	return utils.GenerateUUID(identity), nil
 }
 
@@ -1058,6 +1056,9 @@ func (service *OIDCService) GetPrompt(prompt string) []OIDCPrompt {
 }
 
 func (service *OIDCService) consentParams(ctx context.Context, userContext model.UserContext, clientID string) (repository.GetOIDCConsentByIdentityAndClientIDParams, error) {
+	if userContext.IsBasicAuth() {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, ErrOIDCBasicAuth
+	}
 	if _, err := userContext.GetAuthUsername(); err != nil {
 		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, err
 	}
@@ -1068,16 +1069,12 @@ func (service *OIDCService) consentParams(ctx context.Context, userContext model
 	if provider == "" {
 		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, errors.New("missing provider ID")
 	}
-	providerType := userContext.Provider
-	if providerType == model.ProviderBasicAuth {
-		providerType = model.ProviderLocal
-	}
 	store, err := service.storeFactory.ProvideStore()
 	if err != nil {
 		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, err
 	}
 	identity, err := store.GetIdentityByProviderIDs(ctx, repository.GetIdentityByProviderIDsParams{
-		ProviderType:   providerType.String(),
+		ProviderType:   userContext.Provider.String(),
 		Provider:       provider,
 		ProviderUserID: userContext.GetProviderUserID(),
 	})

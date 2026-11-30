@@ -200,9 +200,9 @@ func (controller *OIDCController) authorize(c *gin.Context) {
 		}
 	}
 
-	if err == nil && userContext.Provider == model.ProviderBasicAuth {
+	if err == nil && userContext.IsBasicAuth() {
 		controller.authorizeError(c, authorizeErrorParams{
-			err:           errors.New("invalid_request"),
+			err:           service.ErrOIDCBasicAuth,
 			reason:        "Invalid request",
 			reasonPublic:  "The user is authenticated with basic auth",
 			callback:      req.RedirectURI,
@@ -299,7 +299,7 @@ func (controller *OIDCController) skipConsent(c *gin.Context) {
 		}
 	}
 
-	if err != nil || !userContext.Authenticated {
+	if err != nil || !userContext.Authenticated || userContext.IsBasicAuth() {
 		c.JSON(401, SimpleResponse{
 			Status:  401,
 			Message: "User not logged in",
@@ -395,7 +395,7 @@ func (controller *OIDCController) authorizeComplete(c *gin.Context) {
 		}
 	}
 
-	if err != nil || !userContext.Authenticated {
+	if err != nil || !userContext.Authenticated || userContext.IsBasicAuth() {
 		controller.authorizeError(c, authorizeErrorParams{
 			err:          errors.New("err user not logged in"),
 			reason:       "User not logged in",

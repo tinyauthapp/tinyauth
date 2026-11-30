@@ -208,6 +208,7 @@ func TestContextMiddleware(t *testing.T) {
 				assert.Equal(t, model.ProviderLocal, userCtx.Provider)
 				assert.Equal(t, "testuser", userCtx.GetUsername())
 				assert.True(t, userCtx.Authenticated)
+				assert.True(t, userCtx.BasicAuth)
 			},
 		},
 		{
@@ -269,6 +270,7 @@ func TestContextMiddleware(t *testing.T) {
 				require.NotNil(t, userCtx)
 				assert.Equal(t, "testuser", userCtx.GetUsername())
 				assert.True(t, userCtx.Authenticated)
+				assert.False(t, userCtx.BasicAuth)
 			},
 		},
 		{

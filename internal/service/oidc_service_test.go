@@ -217,6 +217,8 @@ func TestOIDCService_CreateSub(t *testing.T) {
 	testCases := []struct {
 		description string
 		provider    model.ProviderType
+		basicAuth   bool
+		legacySub   bool
 		providerID  string
 		id          string
 		username    string
@@ -237,9 +239,12 @@ func TestOIDCService_CreateSub(t *testing.T) {
 			expect: "ec695a4c-cacb-5dd1-ad41-10913120de53",
 		},
 		{
-			description: "basic auth uses local identity", provider: model.ProviderBasicAuth,
-			id: "local:alice", username: "alice",
-			expect: "e8fe3122-5641-50d8-a6f8-4bd1b3727993",
+			description: "local Basic Auth cannot create an OIDC subject", basicAuth: true,
+			id: "local:alice", username: "alice", errContains: ErrOIDCBasicAuth.Error(),
+		},
+		{
+			description: "LDAP Basic Auth cannot create a legacy subject", provider: model.ProviderLDAP,
+			basicAuth: true, legacySub: true, id: "uid=alice,dc=example,dc=com", username: "alice", errContains: ErrOIDCBasicAuth.Error(),
 		},
 		{
 			description: "OAuth subject", provider: model.ProviderOAuth, providerID: "github",
@@ -305,12 +310,12 @@ func TestOIDCService_CreateSub(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
 			cfg, _ := test.CreateTestConfigs(t)
-			cfg.OIDC.LegacySubEnabled = false
+			cfg.OIDC.LegacySubEnabled = tc.legacySub
 			svc := &OIDCService{config: &cfg}
-			context := model.UserContext{Provider: tc.provider}
+			context := model.UserContext{Provider: tc.provider, BasicAuth: tc.basicAuth}
 			base := model.BaseContext{ProviderUserID: tc.id, Username: tc.username}
 			switch tc.provider {
-			case model.ProviderLocal, model.ProviderBasicAuth:
+			case model.ProviderLocal:
 				context.Local = &model.LocalContext{BaseContext: base}
 			case model.ProviderOAuth:
 				context.OAuth = &model.OAuthContext{BaseContext: base, ProviderID: tc.providerID}
@@ -406,6 +411,7 @@ func TestOIDCService_ConsentIdentity(t *testing.T) {
 		user        model.UserContext
 		client      string
 		shared      bool
+		wantErr     error
 	}{
 		{
 			description: "local profile rename", grant: local, shared: true,
@@ -466,8 +472,8 @@ func TestOIDCService_ConsentIdentity(t *testing.T) {
 			},
 		},
 		{
-			description: "basic auth uses local consent", grant: local, shared: true,
-			user: model.UserContext{Provider: model.ProviderBasicAuth, Local: local.Local},
+			description: "Basic Auth cannot read or update the local session's consent", grant: local,
+			user: model.UserContext{Provider: model.ProviderLocal, Local: local.Local, BasicAuth: true}, wantErr: ErrOIDCBasicAuth,
 		},
 		{description: "different client", grant: local, user: local, client: "trusted-client-id"},
 	}
@@ -489,13 +495,9 @@ func TestOIDCService_ConsentIdentity(t *testing.T) {
 			})
 			require.NoError(t, err)
 			for _, user := range []model.UserContext{tc.grant, tc.user} {
-				providerType := user.Provider
-				if providerType == model.ProviderBasicAuth {
-					providerType = model.ProviderLocal
-				}
 				_, err = identity.Store(t.Context(), StoreIdentityParams{
 					Username: user.GetUsername(), Email: "alice@example.com", Name: "Alice",
-					ProviderType: providerType, ProviderID: user.GetProviderID(), ProviderUserID: user.GetProviderUserID(),
+					ProviderType: user.Provider, ProviderID: user.GetProviderID(), ProviderUserID: user.GetProviderUserID(),
 				})
 				require.NoError(t, err)
 			}
@@ -511,6 +513,13 @@ func TestOIDCService_ConsentIdentity(t *testing.T) {
 				client = tc.client
 			}
 			consent, err := svc.GetOIDCConsent(t.Context(), tc.user, client)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, consent)
+				_, err = svc.UpsertOIDCConsent(t.Context(), tc.user, "profile", client)
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
 			require.NoError(t, err)
 			if tc.shared {
 				require.NotNil(t, consent)

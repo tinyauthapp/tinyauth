@@ -15,7 +15,6 @@ type ProviderType int
 
 const (
 	ProviderLocal ProviderType = iota
-	ProviderBasicAuth
 	ProviderOAuth
 	ProviderLDAP
 	ProviderTailscale
@@ -25,8 +24,6 @@ func (t ProviderType) String() string {
 	switch t {
 	case ProviderLocal:
 		return "local"
-	case ProviderBasicAuth:
-		return "basic"
 	case ProviderOAuth:
 		return "oauth"
 	case ProviderLDAP:
@@ -42,8 +39,6 @@ func ProviderFromString(s string) (ProviderType, error) {
 	switch s {
 	case "local":
 		return ProviderLocal, nil
-	case "basic":
-		return ProviderBasicAuth, nil
 	case "oauth":
 		return ProviderOAuth, nil
 	case "ldap":
@@ -57,6 +52,7 @@ func ProviderFromString(s string) (ProviderType, error) {
 
 type UserContext struct {
 	Authenticated bool
+	BasicAuth     bool // This request was authenticated using HTTP Basic credentials.
 	Provider      ProviderType
 	AuthTime      int64
 	Local         *LocalContext
@@ -115,7 +111,7 @@ func (c *UserContext) IsLDAP() bool {
 }
 
 func (c *UserContext) IsBasicAuth() bool {
-	return c.Provider == ProviderBasicAuth && c.Local != nil
+	return c.BasicAuth
 }
 
 func (c *UserContext) IsTailscale() bool {
@@ -211,7 +207,7 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 
 func (c *UserContext) getBaseContext() *BaseContext {
 	switch c.Provider {
-	case ProviderLocal, ProviderBasicAuth:
+	case ProviderLocal:
 		if c.Local == nil {
 			return nil
 		}
@@ -255,7 +251,7 @@ func (c *UserContext) GetUsername() string {
 
 // GetAuthUsername uses the local identity, not the mutable linked profile, for security decisions.
 func (c *UserContext) GetAuthUsername() (string, error) {
-	if c.Provider == ProviderLocal || c.Provider == ProviderBasicAuth {
+	if c.Provider == ProviderLocal {
 		username, ok := strings.CutPrefix(c.GetProviderUserID(), "local:")
 		if !ok || username == "" {
 			return "", errors.New("invalid local provider user ID")
@@ -283,7 +279,7 @@ func (c *UserContext) GetName() string {
 
 func (c *UserContext) GetProviderID() string {
 	switch c.Provider {
-	case ProviderBasicAuth, ProviderLocal:
+	case ProviderLocal:
 		return "local"
 	case ProviderLDAP:
 		return "ldap"

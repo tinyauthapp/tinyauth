@@ -268,8 +268,7 @@ func (m *ContextMiddleware) cookieAuth(c *gin.Context, uuid string) (*model.User
 	return userContext, nil
 }
 
-// basicAuth authenticates a local user and returns the user context with
-// any response headers to set.
+// basicAuth authenticates a local or LDAP user for this request.
 func (m *ContextMiddleware) basicAuth(c *gin.Context, username, password string) (*model.UserContext, error) {
 	userContext := new(model.UserContext)
 	user, err := m.auth.Authenticate(username, password)
@@ -343,6 +342,7 @@ func (m *ContextMiddleware) basicAuth(c *gin.Context, username, password string)
 	}
 
 	userContext.Authenticated = true
+	userContext.BasicAuth = true
 	return userContext, nil
 }
 

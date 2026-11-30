@@ -51,8 +51,8 @@ func TestContext(t *testing.T) {
 			expected:    true,
 		},
 		{
-			description: "IsBasicAuth returns true for ProviderBasicAuth",
-			context:     &UserContext{Provider: ProviderBasicAuth, Local: &LocalContext{}},
+			description: "IsBasicAuth recognizes LDAP users authenticated with Basic credentials",
+			context:     &UserContext{Provider: ProviderLDAP, LDAP: &LDAPContext{}, BasicAuth: true},
 			run:         func(t *testing.T, c *UserContext) any { return c.IsBasicAuth() },
 			expected:    true,
 		},
@@ -154,10 +154,11 @@ func TestContext(t *testing.T) {
 			expected: [3]string{"alice", "alice@example.com", "Alice"},
 		},
 		{
-			description: "BasicAuth getters fall back to local fields",
+			description: "Basic Auth local users retain local profile fields",
 			context: &UserContext{
-				Provider: ProviderBasicAuth,
-				Local:    &LocalContext{BaseContext: BaseContext{Username: "bob", Email: "bob@example.com", Name: "Bob"}},
+				BasicAuth: true,
+				Provider:  ProviderLocal,
+				Local:     &LocalContext{BaseContext: BaseContext{Username: "bob", Email: "bob@example.com", Name: "Bob"}},
 			},
 			run: func(t *testing.T, c *UserContext) any {
 				return [3]string{c.GetUsername(), c.GetEmail(), c.GetName()}
@@ -193,10 +194,10 @@ func TestContext(t *testing.T) {
 			expected:    "local",
 		},
 		{
-			description: "ProviderName returns 'local' for ProviderBasicAuth",
-			context:     &UserContext{Provider: ProviderBasicAuth},
+			description: "ProviderName returns 'ldap' for LDAP users authenticated with Basic credentials",
+			context:     &UserContext{Provider: ProviderLDAP, BasicAuth: true},
 			run:         func(t *testing.T, c *UserContext) any { return c.GetProviderID() },
-			expected:    "local",
+			expected:    "ldap",
 		},
 		{
 			description: "ProviderName returns 'ldap' for ProviderLDAP",
@@ -354,7 +355,8 @@ func TestUserContext_GetAuthUsername(t *testing.T) {
 		{
 			description: "basic auth uses local identity",
 			context: UserContext{
-				Provider: ProviderBasicAuth,
+				Provider:  ProviderLocal,
+				BasicAuth: true,
 				Local: &LocalContext{BaseContext: BaseContext{
 					ProviderUserID: "local:alice", Username: "admin",
 				}},

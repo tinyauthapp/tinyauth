@@ -15,6 +15,7 @@ import (
 	"github.com/steveiliop56/ding"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tinyauthapp/tinyauth/internal/middleware"
 	"github.com/tinyauthapp/tinyauth/internal/model"
 	"github.com/tinyauthapp/tinyauth/internal/repository"
 	"github.com/tinyauthapp/tinyauth/internal/service"
@@ -62,6 +63,13 @@ func TestOIDCController(t *testing.T) {
 		Ding:         dg,
 	})
 	require.NoError(t, err)
+	auth, err := service.NewAuthService(service.AuthServiceInput{
+		Log: log, Config: &cfg, Runtime: &runtime, Ding: dg,
+	})
+	require.NoError(t, err)
+	contextMiddleware := middleware.NewContextMiddleware(middleware.ContextMiddlewareInput{
+		Log: log, StaticConfig: &cfg, RuntimeConfig: &runtime, AuthService: auth,
+	}).Middleware()
 
 	// Middleware that injects an authenticated local user into the gin context,
 	// mimicking the context middleware that runs before the OIDC
@@ -193,17 +201,7 @@ func TestOIDCController(t *testing.T) {
 		},
 		{
 			description: "Authorize rejects Basic Auth",
-			middlewares: []gin.HandlerFunc{
-				func(c *gin.Context) {
-					c.Set("context", &model.UserContext{
-						Authenticated: true,
-						Provider:      model.ProviderBasicAuth,
-						Local: &model.LocalContext{BaseContext: model.BaseContext{
-							ProviderUserID: "local:testuser", Username: "testuser",
-						}},
-					})
-				},
-			},
+			middlewares: []gin.HandlerFunc{contextMiddleware},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				q := url.Values{}
 				q.Set("scope", "openid profile")
@@ -213,6 +211,7 @@ func TestOIDCController(t *testing.T) {
 				q.Set("state", "state-basic")
 
 				req := httptest.NewRequest("GET", "/authorize?"+q.Encode(), nil)
+				req.SetBasicAuth("testuser", "password")
 				router.ServeHTTP(recorder, req)
 
 				require.Equal(t, http.StatusFound, recorder.Code)
@@ -291,6 +290,36 @@ func TestOIDCController(t *testing.T) {
 		},
 
 		// --- skip-consent ---
+		{
+			description: "Basic Auth cannot skip consent or complete a trusted client's ticket",
+			middlewares: []gin.HandlerFunc{contextMiddleware},
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				ticket := oidcService.CreateAuthorizeRequestTicket(service.AuthorizeRequest{
+					ClientID: "trusted-client-id", ResponseType: "code", Scope: "openid",
+					RedirectURI: "https://test.example.com/callback",
+				})
+				req := httptest.NewRequest(http.MethodGet, "/api/oidc/skip-consent?oidc_ticket="+ticket, nil)
+				req.SetBasicAuth("testuser", "password")
+				router.ServeHTTP(recorder, req)
+				require.Equal(t, http.StatusUnauthorized, recorder.Code)
+
+				body, err := json.Marshal(AuthorizeCompleteRequest{Ticket: ticket})
+				require.NoError(t, err)
+				req = httptest.NewRequest(http.MethodPost, "/api/oidc/authorize-complete", strings.NewReader(string(body)))
+				req.Header.Set("Content-Type", "application/json")
+				req.SetBasicAuth("testuser", "password")
+				recorder = httptest.NewRecorder()
+				router.ServeHTTP(recorder, req)
+				require.Equal(t, http.StatusOK, recorder.Code)
+				var res struct {
+					RedirectURI string `json:"redirect_uri"`
+				}
+				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
+				assert.Contains(t, res.RedirectURI, oidcService.GetIssuer()+"/error?")
+				_, ok := oidcService.GetAuthorizeRequestByTicket(ticket)
+				assert.True(t, ok, "rejected credentials must not consume the ticket")
+			},
+		},
 		{
 			description:  "Skip consent returns 500 when OIDC is not configured",
 			oidcDisabled: true,
@@ -850,7 +879,8 @@ func TestOIDCController(t *testing.T) {
 			},
 		},
 		{
-			description: "Token exchanges an authorization code for tokens",
+			description: "Token exchanges an authorization code using client_secret_basic",
+			middlewares: []gin.HandlerFunc{contextMiddleware},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				code, err := oidcService.CreateCode(service.AuthorizeRequest{
 					Scope:        "openid profile email",
@@ -873,12 +903,11 @@ func TestOIDCController(t *testing.T) {
 
 				form := url.Values{}
 				form.Set("grant_type", "authorization_code")
-				form.Set("client_id", "some-client-id")
-				form.Set("client_secret", "some-client-secret")
 				form.Set("code", code)
 				form.Set("redirect_uri", "https://test.example.com/callback")
 
 				req := httptest.NewRequest("POST", "/api/oidc/token", strings.NewReader(form.Encode()))
+				req.SetBasicAuth("some-client-id", "some-client-secret")
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				router.ServeHTTP(recorder, req)
 
