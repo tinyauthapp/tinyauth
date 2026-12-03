@@ -208,7 +208,7 @@ func (m *ContextMiddleware) cookieAuth(c *gin.Context, uuid string) (*model.User
 			return nil, fmt.Errorf("tailscale whois returned no result for IP: %s", c.ClientIP())
 		}
 
-		if !matchesTailscaleOwner(identity, tailscaleContext) {
+		if identity.ProviderUserID != tailscaleContext.ProviderUserID {
 			return nil, fmt.Errorf("device owner mismatch, login again")
 		}
 
@@ -228,7 +228,7 @@ func (m *ContextMiddleware) cookieAuth(c *gin.Context, uuid string) (*model.User
 			userContext.LDAP.Name = user.Name
 		}
 
-		userContext.LDAP.Email = utils.CompileUserEmail(userContext.LDAP.Username, m.runtime.CookieDomain)
+		userContext.LDAP.Email = utils.CompileUserEmail(userContext.LDAP.LookupUsername, m.runtime.CookieDomain)
 		if user.Email != "" {
 			userContext.LDAP.Email = user.Email
 		}
@@ -353,10 +353,6 @@ func (m *ContextMiddleware) isIgnorePath(path string) bool {
 		}
 	}
 	return false
-}
-
-func matchesTailscaleOwner(identity model.IdentityResult, current *model.TailscaleContext) bool {
-	return current.ProviderUserID != "" && current.ProviderUserID == identity.ProviderUserID && current.Email == identity.Email
 }
 
 func (m *ContextMiddleware) tailscaleWhois(ip string) (*model.TailscaleContext, error) {

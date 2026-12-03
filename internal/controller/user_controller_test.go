@@ -699,6 +699,8 @@ func TestUserController_TOTPLinkedIdentity(t *testing.T) {
 				assert.Equal(t, tc.localLocked, locked)
 				return nil
 			}))
+
+			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
 		})
 	}
 }

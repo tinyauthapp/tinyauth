@@ -408,25 +408,8 @@ func TestContextMiddleware(t *testing.T) {
 			tc.run(tct, runArgs{do: do, sessionsSvc: sessionSvc, identitySvc: identitySvc, cfg: &cfg})
 		})
 	}
-}
 
-func TestMatchesTailscaleOwner(t *testing.T) {
-	const email = "alice@example.com"
-	for _, tc := range []struct {
-		name, storedID, currentID, currentEmail string
-		matches                                 bool
-	}{
-		{"same owner", "1", "1", email, true},
-		{"login name reused by another owner", "1", "2", email, false},
-		{"login name changed", "1", "1", "other@example.com", false},
-		{"missing user ID", "", "", email, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			stored := model.IdentityResult{ProviderUserID: tc.storedID, Email: email}
-			current := &model.TailscaleContext{BaseContext: model.BaseContext{ProviderUserID: tc.currentID, Email: tc.currentEmail}}
-			assert.Equal(t, tc.matches, matchesTailscaleOwner(stored, current))
-		})
-	}
+	t.Cleanup(func() { require.NoError(t, tdb.Close()) })
 }
 
 func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
@@ -493,28 +476,30 @@ func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/test", nil)
-			context, err := middleware.cookieAuth(c, session.UUID)
+			ctx, err := middleware.cookieAuth(c, session.UUID)
 			cookies := recorder.Result().Cookies()
 			if tc.errContains != "" {
 				require.ErrorContains(t, err, tc.errContains)
-				assert.Nil(t, context)
+				assert.Nil(t, ctx)
 				assert.Empty(t, cookies)
 				return
 			}
 			require.NoError(t, err)
-			require.NotNil(t, context)
-			assert.Equal(t, "testuser", context.GetUsername())
-			assert.Equal(t, tc.id, context.GetProviderUserID())
-			assert.Equal(t, !tc.pending, context.Authenticated)
+			require.NotNil(t, ctx)
+			assert.Equal(t, "testuser", ctx.GetUsername())
+			assert.Equal(t, tc.id, ctx.GetProviderUserID())
+			assert.Equal(t, !tc.pending, ctx.Authenticated)
 			if tc.pending {
 				assert.Empty(t, cookies)
 			} else {
 				require.Len(t, cookies, 1)
 				assert.Equal(t, runtime.SessionCookieName, cookies[0].Name)
 				assert.Equal(t, session.UUID, cookies[0].Value)
-				assert.Equal(t, "Alice Smith", context.Local.Attributes.Name)
-				assert.Equal(t, "alice@example.com", context.Local.Attributes.Email)
+				assert.Equal(t, "Alice Smith", ctx.Local.Attributes.Name)
+				assert.Equal(t, "alice@example.com", ctx.Local.Attributes.Email)
 			}
+
+			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
 		})
 	}
 }

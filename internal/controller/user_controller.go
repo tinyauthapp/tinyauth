@@ -408,6 +408,14 @@ func (controller *UserController) totpHandler(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, service.ErrSessionNotFound) {
+			controller.log.App.Warn().Str("username", username).Msg("Failed to update pending TOTP session after successful verification")
+			c.JSON(401, gin.H{
+				"status":  401,
+				"message": "Unauthorized",
+			})
+			return
+		}
 		controller.log.App.Error().Err(err).Str("username", username).Msg("Failed to update pending TOTP session after successful verification")
 		c.JSON(500, gin.H{
 			"status":  500,
