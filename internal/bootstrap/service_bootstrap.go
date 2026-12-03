@@ -25,6 +25,7 @@ func (app *BootstrapApp) setupServices() error {
 		func() service.LabelProvider {
 			return labelProvider
 		},
+		service.NewCSRFService,
 		service.NewLDAPService,
 		service.NewTailscaleService,
 		service.NewAccessControlsService,
@@ -66,6 +67,7 @@ func (app *BootstrapApp) setupServices() error {
 		TailscaleService     *service.TailscaleService
 		SessionsService      *service.SessionsService
 		IdentityService      *service.IdentityService
+		CSRFService          *service.CSRFService
 	}
 
 	err = app.dig.Invoke(func(i svcInput) error {
@@ -77,6 +79,7 @@ func (app *BootstrapApp) setupServices() error {
 		app.services.tailscaleService = i.TailscaleService
 		app.services.sessionsService = i.SessionsService
 		app.services.identityService = i.IdentityService
+		app.services.csrfService = i.CSRFService
 		return nil
 	})
 
