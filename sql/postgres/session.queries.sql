@@ -25,6 +25,9 @@ WHERE "uuid" = $1;
 DELETE FROM "sessions"
 WHERE "uuid" = $1;
 
+-- name: DeleteAllSessions :exec
+DELETE FROM "sessions";
+
 -- name: DeleteExpiredSessions :exec
 DELETE FROM "sessions"
 WHERE "expires_at" < $1;

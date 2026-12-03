@@ -296,6 +296,10 @@ func (app *BootstrapApp) Setup() error {
 
 	app.runtime.ConfiguredProviders = configuredProviders
 
+	if err := app.services.identityService.SyncLinkingMode(app.ctx); err != nil {
+		return fmt.Errorf("failed to synchronize linking mode: %w", err)
+	}
+
 	// setup router
 	err = app.setupRouter()
 

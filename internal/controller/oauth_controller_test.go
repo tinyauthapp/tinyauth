@@ -1,13 +1,102 @@
 package controller
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/steveiliop56/ding"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tinyauthapp/tinyauth/internal/model"
+	"github.com/tinyauthapp/tinyauth/internal/service"
 	"github.com/tinyauthapp/tinyauth/internal/test"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
 )
+
+func TestOAuthCallback_Subject(t *testing.T) {
+	claims := map[string]gin.H{
+		"Bearer first":  {"email": "alice@example.com"},
+		"Bearer second": {"email": "alice@other.example", "sub": nil},
+		"Bearer third":  {"email": "bob@example.com", "sub": "upstream-id"},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(gin.H{"access_token": r.FormValue("code"), "token_type": "Bearer"})
+	})
+	mux.HandleFunc("GET /user", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(claims[r.Header.Get("Authorization")])
+	})
+	provider := httptest.NewServer(mux)
+	t.Cleanup(provider.Close)
+
+	cfg, runtime := test.CreateTestConfigs(t)
+	runtime.OAuthFlowCookieName = "test-oauth-flow"
+	runtime.OAuthProviders = map[string]model.OAuthServiceConfig{
+		"test": {TokenURL: provider.URL + "/token", UserinfoURL: provider.URL + "/user"},
+	}
+	var logs bytes.Buffer
+	log := logger.NewLogger().WithTestConfig().WithWriter(&logs)
+	log.Init()
+	dg := ding.New(t.Context())
+	broker := service.NewOAuthBrokerService(service.OAuthBrokerServiceInput{Log: log, Runtime: &runtime, Ding: dg, Ctx: t.Context()})
+	policy, err := service.NewPolicyEngine(service.PolicyEngineInput{Config: &cfg, Log: log})
+	require.NoError(t, err)
+	auth, err := service.NewAuthService(service.AuthServiceInput{Config: &cfg, Runtime: &runtime, Log: log, Ding: dg, PolicyEngine: policy})
+	require.NoError(t, err)
+	tdb, err := test.NewTestDatabase()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tdb.Close()) })
+	factory := service.NewStoreFactory(service.StoreFactoryInput{Database: tdb.DB(), DatabaseType: model.DatabaseTypeSQLite})
+	identity, err := service.NewIdentityService(service.IdentityServiceInput{Config: &cfg, Runtime: &runtime, StoreFactory: factory})
+	require.NoError(t, err)
+	sessions := service.NewSessionsService(service.SessionsServiceInput{Config: &cfg, Runtime: &runtime, StoreFactory: factory, Identity: identity})
+	router := gin.New()
+	NewOAuthController(OAuthControllerInput{
+		Log: log, Config: &cfg, RuntimeConfig: &runtime, RouterGroup: router.Group("/api"),
+		AuthService: auth, OAuthBroker: broker, IdentityService: identity, SessionsService: sessions,
+	})
+
+	login := func(code string) string {
+		t.Helper()
+		flowID, ok := broker.BeginOAuthFlow("test", service.OAuthCallbackParams{})
+		require.True(t, ok)
+		flow, ok := broker.GetFlow(flowID)
+		require.True(t, ok)
+		req := httptest.NewRequest(http.MethodGet, "/api/oauth/callback/test?code="+code+"&state="+flow.State, nil)
+		req.AddCookie(&http.Cookie{Name: runtime.OAuthFlowCookieName, Value: flowID})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, runtime.AppURL, rec.Header().Get("Location"))
+		for _, cookie := range rec.Result().Cookies() {
+			if cookie.Name == runtime.SessionCookieName {
+				session, err := sessions.Get(t.Context(), cookie.Value)
+				require.NoError(t, err)
+				return session.Session.IdentityUUID
+			}
+		}
+		t.Fatal("missing session cookie")
+		return ""
+	}
+	first := login("first")
+	second := login("second")
+	assert.NotEqual(t, first, second)
+	assert.Equal(t, first, login("first"))
+	assert.Contains(t, logs.String(), "should return a stable sub claim")
+	for _, tc := range []struct{ id, sub string }{
+		{first, "oauth:test:alice@example.com"},
+		{second, "oauth:test:alice@other.example"},
+		{login("third"), "upstream-id"},
+	} {
+		stored, err := identity.Load(t.Context(), tc.id)
+		require.NoError(t, err)
+		assert.Equal(t, tc.sub, stored.ProviderUserID)
+	}
+}
 
 func TestOAuthController_isRedirectSafe(t *testing.T) {
 	log := logger.NewLogger().WithTestConfig()

@@ -63,7 +63,7 @@ func (s *SessionsService) Create(ctx context.Context, identityUUID string, sessi
 	lifetime := s.config.Auth.SessionExpiry
 
 	if sessionContext.Local.TOTPPending {
-		lifetime = int(time.Hour / time.Second)
+		lifetime = int(10 * time.Minute / time.Second)
 	}
 
 	contextJSON, err := json.Marshal(sessionContext)

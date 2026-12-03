@@ -42,6 +42,25 @@ func NewIdentityService(i IdentityServiceInput) (*IdentityService, error) {
 	}, nil
 }
 
+// SyncLinkingMode invalidates browser sessions issued under a previous linking mode.
+func (s *IdentityService) SyncLinkingMode(ctx context.Context) error {
+	mode := s.linkingMode.String()
+	return s.storeFactory.ProvideTransaction(ctx, func(store repository.Store) error {
+		stored, err := store.GetTinyauthContext(ctx)
+		if errors.Is(err, repository.ErrNotFound) {
+			return store.SetLinkingMode(ctx, mode)
+		}
+		if err != nil || stored.LinkingMode == mode {
+			return err
+		}
+
+		if err := store.DeleteAllSessions(ctx); err != nil {
+			return fmt.Errorf("failed to invalidate sessions: %w", err)
+		}
+		return store.SetLinkingMode(ctx, mode)
+	})
+}
+
 func (s *IdentityService) getUserFunc(store repository.Store, args repository.CreateUserParams) func(ctx context.Context) (user repository.User, err error) {
 	if args.UUID != "" {
 		return func(ctx context.Context) (user repository.User, err error) {

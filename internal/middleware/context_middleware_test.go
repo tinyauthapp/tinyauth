@@ -410,6 +410,25 @@ func TestContextMiddleware(t *testing.T) {
 	}
 }
 
+func TestMatchesTailscaleOwner(t *testing.T) {
+	const email = "alice@example.com"
+	for _, tc := range []struct {
+		name, storedID, currentID, currentEmail string
+		matches                                 bool
+	}{
+		{"same owner", "1", "1", email, true},
+		{"login name reused by another owner", "1", "2", email, false},
+		{"login name changed", "1", "1", "other@example.com", false},
+		{"missing user ID", "", "", email, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := model.IdentityResult{ProviderUserID: tc.storedID, Email: email}
+			current := &model.TailscaleContext{BaseContext: model.BaseContext{ProviderUserID: tc.currentID, Email: tc.currentEmail}}
+			assert.Equal(t, tc.matches, matchesTailscaleOwner(stored, current))
+		})
+	}
+}
+
 func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

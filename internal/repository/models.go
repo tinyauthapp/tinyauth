@@ -3,6 +3,11 @@ package repository
 // Shared model and parameter types for all storage drivers.
 // sqlc-generated driver packages use these via the conversion layer in their store.go.
 
+type TinyauthContext struct {
+	ID          int64
+	LinkingMode string
+}
+
 // Users
 
 type User struct {

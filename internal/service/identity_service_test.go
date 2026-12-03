@@ -123,6 +123,53 @@ func TestIdentityService_Store(t *testing.T) {
 	}
 }
 
+func TestIdentityService_SyncLinkingMode(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+	tdb, err := test.NewTestDatabase()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tdb.Close()) })
+	factory := NewStoreFactory(StoreFactoryInput{Database: tdb.DB(), DatabaseType: model.DatabaseTypeSQLite})
+	store, err := factory.ProvideStore()
+	require.NoError(t, err)
+	ctx := t.Context()
+	start := func(mode string) *IdentityService {
+		t.Helper()
+		cfg.Auth.LinkingMode = mode
+		svc, err := NewIdentityService(IdentityServiceInput{Config: &cfg, Runtime: &runtime, StoreFactory: factory})
+		require.NoError(t, err)
+		require.NoError(t, svc.SyncLinkingMode(ctx))
+		stored, err := store.GetTinyauthContext(ctx)
+		require.NoError(t, err)
+		require.Equal(t, mode, stored.LinkingMode)
+		return svc
+	}
+	svc := start("both")
+	identity, err := svc.Store(ctx, StoreIdentityParams{
+		Username: "alice", Email: "alice@example.com", ProviderType: model.ProviderLocal,
+		ProviderID: "local", ProviderUserID: "local:alice",
+	})
+	require.NoError(t, err)
+	sessions := NewSessionsService(SessionsServiceInput{Config: &cfg, Runtime: &runtime, StoreFactory: factory, Identity: svc})
+
+	for _, mode := range []string{"both", "email", "username"} {
+		active, err := sessions.Create(ctx, identity.UUID, model.SessionContext{})
+		require.NoError(t, err)
+		pending, err := sessions.Create(ctx, identity.UUID, model.SessionContext{Local: model.SessionLocalContext{TOTPPending: true}})
+		require.NoError(t, err)
+		start(mode)
+		for _, id := range []string{active.UUID, pending.UUID} {
+			_, err := store.GetSessionByUUID(ctx, id)
+			if mode == "both" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, repository.ErrNotFound)
+			}
+		}
+	}
+	_, err = svc.Load(ctx, identity.UUID)
+	require.NoError(t, err)
+}
+
 func TestIdentityService_Linking(t *testing.T) {
 	type testCase struct {
 		description string

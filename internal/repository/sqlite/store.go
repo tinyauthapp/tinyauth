@@ -64,6 +64,10 @@ func (s *Store) CreateUser(ctx context.Context, arg repository.CreateUserParams)
 	return repository.User(r), nil
 }
 
+func (s *Store) DeleteAllSessions(ctx context.Context) error {
+	return mapErr(s.q.DeleteAllSessions(ctx))
+}
+
 func (s *Store) DeleteExpiredOIDCSessions(ctx context.Context, arg repository.DeleteExpiredOIDCSessionsParams) error {
 	return mapErr(s.q.DeleteExpiredOIDCSessions(ctx, DeleteExpiredOIDCSessionsParams(arg)))
 }
@@ -140,6 +144,14 @@ func (s *Store) GetSessionByUUID(ctx context.Context, uuid string) (repository.S
 	return repository.Session(r), nil
 }
 
+func (s *Store) GetTinyauthContext(ctx context.Context) (repository.TinyauthContext, error) {
+	r, err := s.q.GetTinyauthContext(ctx)
+	if err != nil {
+		return repository.TinyauthContext{}, mapErr(err)
+	}
+	return repository.TinyauthContext(r), nil
+}
+
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (repository.User, error) {
 	r, err := s.q.GetUserByEmail(ctx, email)
 	if err != nil {
@@ -182,6 +194,10 @@ func (s *Store) ListOIDCConsents(ctx context.Context) ([]repository.OIDCConsent,
 		out[i] = repository.OIDCConsent(row)
 	}
 	return out, nil
+}
+
+func (s *Store) SetLinkingMode(ctx context.Context, linkingMode string) error {
+	return mapErr(s.q.SetLinkingMode(ctx, linkingMode))
 }
 
 func (s *Store) UpdateIdentityByUUID(ctx context.Context, arg repository.UpdateIdentityByUUIDParams) (repository.Identity, error) {

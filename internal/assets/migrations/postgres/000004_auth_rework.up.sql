@@ -1,18 +1,11 @@
-/*
- Drop the old, legacy, terrible sessions table
-
- Will log out all users, but that's fine.
- */
-
+-- Old sessions and username-only consents cannot be attributed to an identity.
 DROP TABLE IF EXISTS "sessions";
+DROP TABLE "oidc_consents";
 
-/*
- The new structure consists of the following:
-
- Users: holds the user data like the username, password, etc.
- Identities: links the user to the identity provider.
- Sessions: holds the session data like the UUID, CSRF, expiration time, etc.
- */
+CREATE TABLE "tinyauth_context" (
+    "id" BIGINT PRIMARY KEY CHECK ("id" = 1),
+    "linking_mode" TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS "users" (
     "uuid" TEXT PRIMARY KEY,
@@ -38,4 +31,13 @@ CREATE TABLE IF NOT EXISTS "sessions" (
     "created_at" BIGINT NOT NULL,
     "context_json" TEXT NOT NULL,
     FOREIGN KEY("identity_uuid") REFERENCES "identities"("uuid") ON DELETE CASCADE
+);
+
+CREATE TABLE "oidc_consents" (
+    "identity_uuid" TEXT NOT NULL,
+    "client_id" TEXT NOT NULL,
+    "scope" TEXT NOT NULL,
+    "created_at" BIGINT NOT NULL,
+    PRIMARY KEY ("identity_uuid", "client_id"),
+    FOREIGN KEY ("identity_uuid") REFERENCES "identities"("uuid") ON DELETE CASCADE
 );

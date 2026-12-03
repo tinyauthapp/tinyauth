@@ -25,9 +25,9 @@ func TestSessionsService_Create(t *testing.T) {
 	testCases := []testCase{
 		{description: "configured expiry without maximum", lifetime: 2 * time.Hour},
 		{description: "configured expiry capped", maxLifetime: time.Hour, lifetime: time.Hour},
-		{description: "pending TOTP without maximum", context: pending, lifetime: time.Hour},
-		{description: "pending TOTP capped", context: pending, maxLifetime: 30 * time.Minute, lifetime: 30 * time.Minute},
-		{description: "pending TOTP expires before maximum", context: pending, maxLifetime: 3 * time.Hour, lifetime: time.Hour},
+		{description: "pending TOTP without maximum", context: pending, lifetime: 10 * time.Minute},
+		{description: "pending TOTP capped", context: pending, maxLifetime: 5 * time.Minute, lifetime: 5 * time.Minute},
+		{description: "pending TOTP expires before maximum", context: pending, maxLifetime: 3 * time.Hour, lifetime: 10 * time.Minute},
 		{description: "missing identity", missing: true},
 	}
 

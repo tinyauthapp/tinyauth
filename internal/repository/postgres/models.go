@@ -40,6 +40,11 @@ type Session struct {
 	ContextJSON  string
 }
 
+type TinyauthContext struct {
+	ID          int64
+	LinkingMode string
+}
+
 type User struct {
 	UUID     string
 	Username string

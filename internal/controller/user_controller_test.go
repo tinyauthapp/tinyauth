@@ -264,8 +264,8 @@ func TestUserController(t *testing.T) {
 				assert.Equal(args.t, "tinyauth-session", cookie.Name)
 				assert.True(args.t, cookie.HttpOnly)
 				assert.Equal(args.t, "example.com", cookie.Domain)
-				assert.GreaterOrEqual(args.t, cookie.MaxAge, 3597)
-				assert.LessOrEqual(args.t, cookie.MaxAge, 3600)
+				assert.GreaterOrEqual(args.t, cookie.MaxAge, 597)
+				assert.LessOrEqual(args.t, cookie.MaxAge, 600)
 			},
 		},
 		{

@@ -149,7 +149,7 @@ type ServerConfig struct {
 }
 
 type AuthConfig struct {
-	LinkingMode        string                    `description:"Linking mode for users (username, email, both)." yaml:"linkingMode,omitempty"`
+	LinkingMode        string                    `description:"Linking mode for users (username, email, both). Changing it signs out all browser sessions." yaml:"linkingMode,omitempty"`
 	IP                 IPConfig                  `description:"IP whitelisting config options." yaml:"ip,omitempty"`
 	Users              []string                  `description:"Comma-separated list of users (username:hashed_password)." yaml:"users,omitempty"`
 	SubdomainsEnabled  bool                      `description:"Enable subdomains support." yaml:"subdomainsEnabled,omitempty"`

@@ -202,7 +202,7 @@ func (controller *OAuthController) oauthCallbackHandler(c *gin.Context) {
 		return
 	}
 
-	if user.Email == "" {
+	if strings.TrimSpace(user.Email) == "" {
 		controller.log.App.Warn().Msg("OAuth provider did not return an email")
 		c.Redirect(http.StatusTemporaryRedirect, fmt.Sprintf("%s/error", controller.runtime.AppURL))
 		return
@@ -238,6 +238,12 @@ func (controller *OAuthController) oauthCallbackHandler(c *gin.Context) {
 		Name:     user.Name,
 	})
 
+	sub := user.Sub
+	if strings.TrimSpace(sub) == "" {
+		controller.log.App.Warn().Str("provider", flow.Service.ID()).Msg("OAuth provider should return a stable sub claim; using an email-based subject instead")
+		sub = fmt.Sprintf("oauth:%s:%s", flow.Service.ID(), user.Email)
+	}
+
 	identityContext := model.IdentityContext{
 		OAuth: model.IdentityOAuthContext{
 			Groups:      utils.CoalesceToString(user.Groups),
@@ -251,7 +257,7 @@ func (controller *OAuthController) oauthCallbackHandler(c *gin.Context) {
 		Name:            userinfo.Name,
 		ProviderID:      flow.Service.ID(),
 		ProviderType:    model.ProviderOAuth,
-		ProviderUserID:  user.Sub,
+		ProviderUserID:  sub,
 		IdentityContext: identityContext,
 	})
 

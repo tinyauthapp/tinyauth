@@ -12,6 +12,10 @@ var ErrNotFound = errors.New("not found")
 // The sqlc-generated *Queries struct satisfies this interface for SQLite.
 // Future drivers (postgres, etc.) must return the shared types defined in this package.
 type Store interface {
+	// Tinyauth context
+	GetTinyauthContext(ctx context.Context) (TinyauthContext, error)
+	SetLinkingMode(ctx context.Context, linkingMode string) error
+
 	// Users
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	GetUserByUUID(ctx context.Context, uuid string) (User, error)
@@ -27,6 +31,7 @@ type Store interface {
 	GetIdentityByProviderIDs(ctx context.Context, arg GetIdentityByProviderIDsParams) (Identity, error)
 
 	// Sessions
+	DeleteAllSessions(ctx context.Context) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	DeleteExpiredSessions(ctx context.Context, expiresAt int64) error
 	DeleteSessionByUUID(ctx context.Context, uuid string) error
