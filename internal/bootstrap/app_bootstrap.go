@@ -46,6 +46,7 @@ type Services struct {
 	tailscaleService     *service.TailscaleService
 	policyEngine         *service.PolicyEngine
 	sessionsService      *service.SessionsService
+	csrfService          *service.CSRFService
 }
 
 type Factories struct {
@@ -193,6 +194,7 @@ func (app *BootstrapApp) Setup() error {
 
 	app.runtime.SessionCookieName = fmt.Sprintf("%s-%s", model.SessionCookieName, cookieId)
 	app.runtime.OAuthFlowCookieName = fmt.Sprintf("%s-%s", model.OAuthFlowCookieName, cookieId)
+	app.runtime.CSRFCookieName = fmt.Sprintf("%s-%s", model.CSRFCookieName, cookieId)
 
 	// database
 	err = app.setupDatabase()
