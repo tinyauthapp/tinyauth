@@ -49,22 +49,22 @@ RETURNING *;
 
 -- name: UpsertOIDCConsent :one
 INSERT INTO "oidc_consents" (
-    "username",
+    "identity_uuid",
     "client_id",
     "scope",
     "created_at"
 ) VALUES (
     ?, ?, ?, ?
 )
-ON CONFLICT ("username", "client_id")
+ON CONFLICT ("identity_uuid", "client_id")
 DO UPDATE SET
     "scope" = excluded.scope,
     "created_at" = excluded.created_at
 RETURNING *;
 
--- name: GetOIDCConsentByUsernameAndClientID :one
+-- name: GetOIDCConsentByIdentityAndClientID :one
 SELECT * FROM "oidc_consents"
-WHERE "username" = ? AND "client_id" = ?;
+WHERE "identity_uuid" = ? AND "client_id" = ?;
 
 -- name: DeleteOIDCConsentByClientID :exec
 DELETE FROM "oidc_consents"
