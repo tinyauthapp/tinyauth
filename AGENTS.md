@@ -39,6 +39,19 @@ In case you need toolchain versions, you can find the Node + Go version in the `
 
 Tinyauth uses Semantic Versioning (SemVer) for versions. 
 
+## Go style
+
+- Keep statements that do one job together. Leave a blank line when moving to the next step so the reader can follow the flow at a glance.
+- Write operations in the order they happen. Check an error alongside the call that produced it and reuse `err` for subsequent calls in the same scope. Introduce another variable only when it gives a value a useful name or you still need the previous value.
+- Give callbacks a multiline body and put named fields on separate lines in longer struct literals. Prefer a few straightforward statements to a nested expression that hides the work being done.
+- Add a comment only when the reason for a step would otherwise be unclear.
+
+### Tests
+
+- Use a table with descriptive case names when several cases exercise the same behavior. Keep the inputs and expected results visible in each row. When a scenario reads more clearly as a sequence of steps, write it directly. Use `require` for prerequisites and `assert` for independent expectations.
+- Initialize shared dependencies such as loggers, databases, and services once in the parent test. Give each case its own mutable state, or reset it between cases so the results do not depend on execution order.
+- Separate setup, the operation under test, and assertions with blank lines. Keep related assertions together; a clear case name should usually explain what they verify.
+
 ## File structure
 
 Tinyauth is composed of two parts, the React frontend and the Go backend.

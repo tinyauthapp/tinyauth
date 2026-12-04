@@ -594,113 +594,161 @@ func TestUserController(t *testing.T) {
 }
 
 func TestUserController_TOTPLinkedIdentity(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+	cfg.Auth.LinkingMode = "email"
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	factory, identity := newControllerTestIdentity(t, &cfg, &runtime)
+	sessions := service.NewSessionsService(service.SessionsServiceInput{
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: factory,
+		Identity:     identity,
+	})
+
+	auth, err := service.NewAuthService(service.AuthServiceInput{
+		Config:  &cfg,
+		Runtime: &runtime,
+		Log:     log,
+		Ding:    ding.New(t.Context()),
+	})
+	require.NoError(t, err)
+
+	local, err := identity.Store(t.Context(), service.StoreIdentityParams{
+		Username:       "totpuser",
+		Email:          "totpuser@example.com",
+		Name:           "Local User",
+		ProviderType:   model.ProviderLocal,
+		ProviderID:     "local",
+		ProviderUserID: "local:totpuser",
+	})
+	require.NoError(t, err)
+
+	linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
+		Username:       "testuser",
+		Email:          "totpuser@example.com",
+		Name:           "Linked User",
+		ProviderType:   model.ProviderOAuth,
+		ProviderID:     "github",
+		ProviderUserID: "github-user",
+	})
+	require.NoError(t, err)
+	require.Equal(t, local.UserUUID, linked.UserUUID)
+
+	profile, err := identity.Load(t.Context(), local.UUID)
+	require.NoError(t, err)
+
+	pending := model.SessionContext{
+		Local: model.SessionLocalContext{TOTPPending: true},
+	}
+
+	user, err := new(model.UserContext).NewFromSession(model.SessionGetResult{SessionContext: pending}, profile)
+	require.NoError(t, err)
+	require.Equal(t, "testuser", user.GetUsername())
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("context", user)
+	})
+
+	NewUserController(UserControllerInput{
+		Log:           log,
+		RuntimeConfig: &runtime,
+		RouterGroup:   router.Group("/api"),
+		AuthService:   auth,
+		Identity:      identity,
+		Sessions:      sessions,
+	})
+
 	testCases := []struct {
-		description string
-		prelocked   string
-		failures    int
-		invalidCode bool
-		status      int
-		localLocked bool
+		description  string
+		attemptUser  string
+		failures     int
+		invalidCode  bool
+		status       int
+		localLocked  bool
+		stillPending bool
 	}{
-		{description: "local code is accepted", status: http.StatusOK},
-		{description: "local lock is respected", prelocked: "totpuser", status: http.StatusTooManyRequests, localLocked: true},
-		{description: "alias lock is separate", prelocked: "testuser", status: http.StatusOK},
-		{description: "failure locks local account", failures: 2, invalidCode: true, status: http.StatusUnauthorized, localLocked: true},
+		{
+			description: "local code is accepted",
+			status:      http.StatusOK,
+		},
+		{
+			description:  "local lock is respected",
+			attemptUser:  "totpuser",
+			failures:     cfg.Auth.LoginMaxRetries,
+			status:       http.StatusTooManyRequests,
+			localLocked:  true,
+			stillPending: true,
+		},
+		{
+			description: "alias lock is separate",
+			attemptUser: "testuser",
+			failures:    cfg.Auth.LoginMaxRetries,
+			status:      http.StatusOK,
+		},
+		{
+			description:  "failure locks local account",
+			attemptUser:  "totpuser",
+			failures:     cfg.Auth.LoginMaxRetries - 1,
+			invalidCode:  true,
+			status:       http.StatusUnauthorized,
+			localLocked:  true,
+			stillPending: true,
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
-			cfg, runtime := test.CreateTestConfigs(t)
-			cfg.Auth.LinkingMode = "email"
-			log := logger.NewLogger().WithTestConfig()
-			log.Init()
-			tdb, err := test.NewTestDatabase()
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
-			factory := service.NewStoreFactory(service.StoreFactoryInput{
-				Database: tdb.DB(), DatabaseType: model.DatabaseTypeSQLite,
-			})
-			identity, err := service.NewIdentityService(service.IdentityServiceInput{
-				Config: &cfg, Runtime: &runtime, StoreFactory: factory,
-			})
-			require.NoError(t, err)
-			sessions := service.NewSessionsService(service.SessionsServiceInput{
-				Config: &cfg, Runtime: &runtime, StoreFactory: factory, Identity: identity,
-			})
-			auth, err := service.NewAuthService(service.AuthServiceInput{
-				Config: &cfg, Runtime: &runtime, Log: log, Ding: ding.New(t.Context()),
-			})
+			session, err := sessions.Create(t.Context(), local.UUID, pending)
 			require.NoError(t, err)
 
-			local, err := identity.Store(t.Context(), service.StoreIdentityParams{
-				Username: "totpuser", Email: "totpuser@example.com", Name: "Local User",
-				ProviderType: model.ProviderLocal, ProviderID: "local", ProviderUserID: "local:totpuser",
-			})
-			require.NoError(t, err)
-			linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
-				Username: "testuser", Email: "totpuser@example.com", Name: "Linked User",
-				ProviderType: model.ProviderOAuth, ProviderID: "github", ProviderUserID: "github-user",
-			})
-			require.NoError(t, err)
-			require.Equal(t, local.UserUUID, linked.UserUUID)
-			session, err := sessions.Create(t.Context(), local.UUID, model.SessionContext{
-				Local: model.SessionLocalContext{TOTPPending: true},
-			})
-			require.NoError(t, err)
-			pending, err := sessions.Get(t.Context(), session.UUID)
-			require.NoError(t, err)
-			profile, err := identity.Load(t.Context(), local.UUID)
-			require.NoError(t, err)
-			ctx, err := new(model.UserContext).NewFromSession(pending, profile)
-			require.NoError(t, err)
-			require.Equal(t, "testuser", ctx.GetUsername())
+			auth.ClearLoginAttempts()
 
-			if tc.prelocked != "" {
-				require.NoError(t, auth.WithLoginAttempt(tc.prelocked, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
-					for range cfg.Auth.LoginMaxRetries {
-						auth.RecordLoginAttempt(tc.prelocked, false, actions)
+			if tc.failures > 0 {
+				err = auth.WithLoginAttempt(tc.attemptUser, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+					for range tc.failures {
+						auth.RecordLoginAttempt(tc.attemptUser, false, actions)
 					}
-					return nil
-				}))
-			}
-			require.NoError(t, auth.WithLoginAttempt("totpuser", func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
-				for range tc.failures {
-					auth.RecordLoginAttempt("totpuser", false, actions)
-				}
-				return nil
-			}))
 
-			gin.SetMode(gin.TestMode)
-			router := gin.New()
-			router.Use(func(c *gin.Context) { c.Set("context", ctx) })
-			NewUserController(UserControllerInput{
-				Log: log, RuntimeConfig: &runtime, RouterGroup: router.Group("/api"),
-				AuthService: auth, Identity: identity, Sessions: sessions,
-			})
-			code, err := totp.GenerateCode(test.TestingTOTPSecret, time.Now())
-			require.NoError(t, err)
-			if tc.invalidCode {
-				code = "invalid"
+					return nil
+				})
+				require.NoError(t, err)
 			}
+
+			code := "invalid"
+			if !tc.invalidCode {
+				code, err = totp.GenerateCode(test.TestingTOTPSecret, time.Now())
+				require.NoError(t, err)
+			}
+
 			body, err := json.Marshal(TotpRequest{Code: code})
 			require.NoError(t, err)
+
 			req := httptest.NewRequest(http.MethodPost, "/api/user/totp", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			req.AddCookie(&http.Cookie{Name: runtime.SessionCookieName, Value: session.UUID})
+
 			recorder := httptest.NewRecorder()
-			router.ServeHTTP(recorder, req)
+			serveControllerRequest(router, recorder, req)
 
 			require.Equal(t, tc.status, recorder.Code)
+
 			stored, err := sessions.Get(t.Context(), session.UUID)
 			require.NoError(t, err)
-			assert.Equal(t, tc.status != http.StatusOK, stored.SessionContext.Local.TOTPPending)
-			require.NoError(t, auth.WithLoginAttempt("totpuser", func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+
+			assert.Equal(t, tc.stillPending, stored.SessionContext.Local.TOTPPending)
+
+			err = auth.WithLoginAttempt("totpuser", func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
 				locked, _ := auth.IsAccountLocked("totpuser", actions)
 				assert.Equal(t, tc.localLocked, locked)
-				return nil
-			}))
 
-			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
+				return nil
+			})
+			require.NoError(t, err)
 		})
 	}
 }

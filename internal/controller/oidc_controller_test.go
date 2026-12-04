@@ -215,6 +215,7 @@ func TestOIDCController(t *testing.T) {
 				router.ServeHTTP(recorder, req)
 
 				require.Equal(t, http.StatusFound, recorder.Code)
+
 				location, err := url.Parse(recorder.Header().Get("Location"))
 				require.NoError(t, err)
 				assert.Equal(t, "test.example.com", location.Host)
@@ -295,9 +296,12 @@ func TestOIDCController(t *testing.T) {
 			middlewares: []gin.HandlerFunc{contextMiddleware},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				ticket := oidcService.CreateAuthorizeRequestTicket(service.AuthorizeRequest{
-					ClientID: "trusted-client-id", ResponseType: "code", Scope: "openid",
-					RedirectURI: "https://test.example.com/callback",
+					ClientID:     "trusted-client-id",
+					ResponseType: "code",
+					Scope:        "openid",
+					RedirectURI:  "https://test.example.com/callback",
 				})
+
 				req := httptest.NewRequest(http.MethodGet, "/api/oidc/skip-consent?oidc_ticket="+ticket, nil)
 				req.SetBasicAuth("testuser", "password")
 				router.ServeHTTP(recorder, req)
@@ -305,17 +309,21 @@ func TestOIDCController(t *testing.T) {
 
 				body, err := json.Marshal(AuthorizeCompleteRequest{Ticket: ticket})
 				require.NoError(t, err)
+
 				req = httptest.NewRequest(http.MethodPost, "/api/oidc/authorize-complete", strings.NewReader(string(body)))
 				req.Header.Set("Content-Type", "application/json")
 				req.SetBasicAuth("testuser", "password")
+
 				recorder = httptest.NewRecorder()
 				router.ServeHTTP(recorder, req)
 				require.Equal(t, http.StatusOK, recorder.Code)
+
 				var res struct {
 					RedirectURI string `json:"redirect_uri"`
 				}
 				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
 				assert.Contains(t, res.RedirectURI, oidcService.GetIssuer()+"/error?")
+
 				_, ok := oidcService.GetAuthorizeRequestByTicket(ticket)
 				assert.True(t, ok, "rejected credentials must not consume the ticket")
 			},
@@ -1297,18 +1305,87 @@ func TestOIDCController(t *testing.T) {
 }
 
 func TestOIDCController_LinkedLocalIdentity(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+	cfg.Auth.LinkingMode = "email"
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	factory, identity := newControllerTestIdentity(t, &cfg, &runtime)
+
+	local, err := identity.Store(t.Context(), service.StoreIdentityParams{
+		Username:       "alice",
+		Email:          "alice@example.com",
+		Name:           "Alice",
+		ProviderType:   model.ProviderLocal,
+		ProviderID:     "local",
+		ProviderUserID: "local:alice",
+	})
+	require.NoError(t, err)
+
+	linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
+		Username:       "admin",
+		Email:          "alice@example.com",
+		Name:           "Alice",
+		ProviderType:   model.ProviderOAuth,
+		ProviderID:     "github",
+		ProviderUserID: "local:alice",
+	})
+	require.NoError(t, err)
+	require.Equal(t, local.UserUUID, linked.UserUUID)
+
+	oidc, err := service.NewOIDCService(service.OIDCServiceInput{
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: factory,
+		Log:          log,
+		Ding:         ding.New(t.Context()),
+	})
+	require.NoError(t, err)
+
+	store, err := factory.ProvideStore()
+	require.NoError(t, err)
+
+	user := model.UserContext{
+		Authenticated: true,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				ProviderUserID: "local:alice",
+				Username:       "admin",
+			},
+		},
+	}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("context", &user)
+	})
+
+	NewOIDCController(OIDCControllerInput{
+		Log:           log,
+		RuntimeConfig: &runtime,
+		OIDCService:   oidc,
+		RouterGroup:   router.Group("/api"),
+		MainRouter:    &router.RouterGroup,
+	})
+
 	testCases := []struct {
 		description string
 		grant       model.UserContext
 		skipConsent bool
 	}{
 		{
-			description: "local consent survives rename", skipConsent: true,
+			description: "local consent survives rename",
+			skipConsent: true,
 			grant: model.UserContext{
 				Provider: model.ProviderLocal,
-				Local: &model.LocalContext{BaseContext: model.BaseContext{
-					ProviderUserID: "local:alice", Username: "alice",
-				}},
+				Local: &model.LocalContext{
+					BaseContext: model.BaseContext{
+						ProviderUserID: "local:alice",
+						Username:       "alice",
+					},
+				},
 			},
 		},
 		{
@@ -1316,8 +1393,11 @@ func TestOIDCController_LinkedLocalIdentity(t *testing.T) {
 			grant: model.UserContext{
 				Provider: model.ProviderOAuth,
 				OAuth: &model.OAuthContext{
-					BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "admin"},
-					ProviderID:  "github",
+					BaseContext: model.BaseContext{
+						ProviderUserID: "local:alice",
+						Username:       "admin",
+					},
+					ProviderID: "github",
 				},
 			},
 		},
@@ -1325,81 +1405,58 @@ func TestOIDCController_LinkedLocalIdentity(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
-			cfg, runtime := test.CreateTestConfigs(t)
-			cfg.Auth.LinkingMode = "email"
-			log := logger.NewLogger().WithTestConfig()
-			log.Init()
-			tdb, err := test.NewTestDatabase()
+			err := store.DeleteOIDCConsentByClientID(t.Context(), "some-client-id")
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
-			factory := service.NewStoreFactory(service.StoreFactoryInput{
-				Database: tdb.DB(), DatabaseType: model.DatabaseTypeSQLite,
-			})
-			identity, err := service.NewIdentityService(service.IdentityServiceInput{
-				Config: &cfg, Runtime: &runtime, StoreFactory: factory,
-			})
-			require.NoError(t, err)
-			local, err := identity.Store(t.Context(), service.StoreIdentityParams{
-				Username: "alice", Email: "alice@example.com", Name: "Alice",
-				ProviderType: model.ProviderLocal, ProviderID: "local", ProviderUserID: "local:alice",
-			})
-			require.NoError(t, err)
-			linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
-				Username: "admin", Email: "alice@example.com", Name: "Alice",
-				ProviderType: model.ProviderOAuth, ProviderID: "github", ProviderUserID: "local:alice",
-			})
-			require.NoError(t, err)
-			require.Equal(t, local.UserUUID, linked.UserUUID)
-			oidc, err := service.NewOIDCService(service.OIDCServiceInput{
-				Config: &cfg, Runtime: &runtime, StoreFactory: factory, Log: log, Ding: ding.New(t.Context()),
-			})
-			require.NoError(t, err)
+
 			_, err = oidc.UpsertOIDCConsent(t.Context(), tc.grant, "openid profile", "some-client-id")
 			require.NoError(t, err)
-			user := model.UserContext{
-				Authenticated: true, Provider: model.ProviderLocal,
-				Local: &model.LocalContext{BaseContext: model.BaseContext{
-					ProviderUserID: "local:alice", Username: "admin",
-				}},
-			}
-			gin.SetMode(gin.TestMode)
-			router := gin.New()
-			router.Use(func(c *gin.Context) { c.Set("context", &user) })
-			NewOIDCController(OIDCControllerInput{
-				Log: log, RuntimeConfig: &runtime, OIDCService: oidc,
-				RouterGroup: router.Group("/api"), MainRouter: &router.RouterGroup,
-			})
+
 			ticket := oidc.CreateAuthorizeRequestTicket(service.AuthorizeRequest{
-				Scope: "openid profile", ResponseType: "code", ClientID: "some-client-id",
-				RedirectURI: "https://test.example.com/callback",
+				Scope:        "openid profile",
+				ResponseType: "code",
+				ClientID:     "some-client-id",
+				RedirectURI:  "https://test.example.com/callback",
 			})
 
 			req := httptest.NewRequest(http.MethodGet, "/api/oidc/skip-consent?oidc_ticket="+ticket, nil)
 			recorder := httptest.NewRecorder()
-			router.ServeHTTP(recorder, req)
+			serveControllerRequest(router, recorder, req)
+
 			require.Equal(t, http.StatusOK, recorder.Code)
+
 			var skip SkipConsentResponse
-			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &skip))
+			err = json.Unmarshal(recorder.Body.Bytes(), &skip)
+			require.NoError(t, err)
+
 			assert.Equal(t, tc.skipConsent, skip.SkipConsent)
 
 			body, err := json.Marshal(AuthorizeCompleteRequest{Ticket: ticket})
 			require.NoError(t, err)
+
 			req = httptest.NewRequest(http.MethodPost, "/api/oidc/authorize-complete", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			recorder = httptest.NewRecorder()
-			router.ServeHTTP(recorder, req)
+			serveControllerRequest(router, recorder, req)
+
 			require.Equal(t, http.StatusOK, recorder.Code)
+
 			var response struct {
 				RedirectURI string `json:"redirect_uri"`
 			}
-			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+			err = json.Unmarshal(recorder.Body.Bytes(), &response)
+			require.NoError(t, err)
+
 			redirect, err := url.Parse(response.RedirectURI)
 			require.NoError(t, err)
-			require.NotEmpty(t, redirect.Query().Get("code"))
-			entry, ok := oidc.GetCodeEntry(oidc.Hash(redirect.Query().Get("code")), "some-client-id")
+
+			code := redirect.Query().Get("code")
+			require.NotEmpty(t, code)
+
+			entry, ok := oidc.GetCodeEntry(oidc.Hash(code), "some-client-id")
 			require.True(t, ok)
 			assert.Equal(t, "9608f7b6-a01a-545b-bf97-3ebd86a20feb", entry.Userinfo.Sub)
 			assert.Equal(t, "admin", entry.Userinfo.PreferredUsername)
+
 			consent, err := oidc.GetOIDCConsent(t.Context(), user, "some-client-id")
 			require.NoError(t, err)
 			require.NotNil(t, consent)

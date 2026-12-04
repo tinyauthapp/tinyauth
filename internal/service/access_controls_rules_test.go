@@ -64,7 +64,9 @@ func TestUserAllowedRule(t *testing.T) {
 			ctx: &ACLContext{
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
-					Local:    &model.LocalContext{BaseContext: model.BaseContext{Username: "admin"}},
+					Local: &model.LocalContext{
+						BaseContext: model.BaseContext{Username: "admin"},
+					},
 				},
 			},
 			expected: EffectDeny,
@@ -234,6 +236,7 @@ func TestUserAllowedRule(t *testing.T) {
 func TestUserAllowedRule_LocalIdentity(t *testing.T) {
 	log := logger.NewLogger().WithTestConfig()
 	log.Init()
+
 	rule := &UserAllowedRule{Log: log}
 
 	testCases := []struct {
@@ -242,13 +245,47 @@ func TestUserAllowedRule_LocalIdentity(t *testing.T) {
 		users       model.AppUsers
 		expect      Effect
 	}{
-		{description: "allow local name", id: "local:alice", users: model.AppUsers{Allow: "alice"}, expect: EffectAllow},
-		{description: "alias cannot grant access", id: "local:alice", users: model.AppUsers{Allow: "admin"}, expect: EffectDeny},
-		{description: "alias cannot bypass block", id: "local:alice", users: model.AppUsers{Block: "alice"}, expect: EffectDeny},
-		{description: "alias does not match block", id: "local:alice", users: model.AppUsers{Block: "admin"}, expect: EffectAllow},
-		{description: "missing ID is denied", users: model.AppUsers{Allow: "/.*/"}, expect: EffectDeny},
-		{description: "wrong prefix is denied", id: "alice", users: model.AppUsers{Allow: "/.*/"}, expect: EffectDeny},
-		{description: "empty local name is denied", id: "local:", users: model.AppUsers{Block: "other"}, expect: EffectDeny},
+		{
+			description: "allow local name",
+			id:          "local:alice",
+			users:       model.AppUsers{Allow: "alice"},
+			expect:      EffectAllow,
+		},
+		{
+			description: "alias cannot grant access",
+			id:          "local:alice",
+			users:       model.AppUsers{Allow: "admin"},
+			expect:      EffectDeny,
+		},
+		{
+			description: "alias cannot bypass block",
+			id:          "local:alice",
+			users:       model.AppUsers{Block: "alice"},
+			expect:      EffectDeny,
+		},
+		{
+			description: "alias does not match block",
+			id:          "local:alice",
+			users:       model.AppUsers{Block: "admin"},
+			expect:      EffectAllow,
+		},
+		{
+			description: "missing ID is denied",
+			users:       model.AppUsers{Allow: "/.*/"},
+			expect:      EffectDeny,
+		},
+		{
+			description: "wrong prefix is denied",
+			id:          "alice",
+			users:       model.AppUsers{Allow: "/.*/"},
+			expect:      EffectDeny,
+		},
+		{
+			description: "empty local name is denied",
+			id:          "local:",
+			users:       model.AppUsers{Block: "other"},
+			expect:      EffectDeny,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -257,12 +294,18 @@ func TestUserAllowedRule_LocalIdentity(t *testing.T) {
 				ACLs: &model.App{Users: tc.users},
 				UserContext: &model.UserContext{
 					Provider: model.ProviderLocal,
-					Local: &model.LocalContext{BaseContext: model.BaseContext{
-						ProviderUserID: tc.id, Username: "admin",
-					}},
+					Local: &model.LocalContext{
+						BaseContext: model.BaseContext{
+							ProviderUserID: tc.id,
+							Username:       "admin",
+						},
+					},
 				},
 			}
-			assert.Equal(t, tc.expect, rule.Evaluate(context))
+
+			effect := rule.Evaluate(context)
+
+			assert.Equal(t, tc.expect, effect)
 		})
 	}
 }

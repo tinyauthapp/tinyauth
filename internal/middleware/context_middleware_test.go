@@ -413,6 +413,56 @@ func TestContextMiddleware(t *testing.T) {
 }
 
 func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+	cfg.Auth.LinkingMode = "email"
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	tdb, err := test.NewTestDatabase()
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		err := tdb.Close()
+		require.NoError(t, err)
+	})
+
+	factory := service.NewStoreFactory(service.StoreFactoryInput{
+		Database:     tdb.DB(),
+		DatabaseType: model.DatabaseTypeSQLite,
+	})
+
+	identity, err := service.NewIdentityService(service.IdentityServiceInput{
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: factory,
+	})
+	require.NoError(t, err)
+
+	sessions := service.NewSessionsService(service.SessionsServiceInput{
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: factory,
+		Identity:     identity,
+	})
+
+	auth, err := service.NewAuthService(service.AuthServiceInput{
+		Config:  &cfg,
+		Runtime: &runtime,
+		Log:     log,
+		Ding:    ding.New(t.Context()),
+	})
+	require.NoError(t, err)
+
+	middleware := NewContextMiddleware(ContextMiddlewareInput{
+		Log:           log,
+		StaticConfig:  &cfg,
+		RuntimeConfig: &runtime,
+		AuthService:   auth,
+		Identity:      identity,
+		Session:       sessions,
+	})
+
 	gin.SetMode(gin.TestMode)
 
 	testCases := []struct {
@@ -421,53 +471,63 @@ func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
 		pending     bool
 		errContains string
 	}{
-		{description: "linked local user", id: "local:attruser"},
-		{description: "linked pending TOTP", id: "local:attruser", pending: true},
-		{description: "removed local user", id: "local:removed", errContains: "local user not found"},
-		{description: "removed pending user", id: "local:removed", pending: true, errContains: "local user not found"},
-		{description: "pending ID without prefix", id: "attruser", pending: true, errContains: "invalid provider user ID"},
-		{description: "pending ID without name", id: "local:", pending: true, errContains: "invalid provider user ID"},
+		{
+			description: "linked local user",
+			id:          "local:attruser",
+		},
+		{
+			description: "linked pending TOTP",
+			id:          "local:attruser",
+			pending:     true,
+		},
+		{
+			description: "removed local user",
+			id:          "local:removed",
+			errContains: "local user not found",
+		},
+		{
+			description: "removed pending user",
+			id:          "local:removed",
+			pending:     true,
+			errContains: "local user not found",
+		},
+		{
+			description: "pending ID without prefix",
+			id:          "attruser",
+			pending:     true,
+			errContains: "invalid provider user ID",
+		},
+		{
+			description: "pending ID without name",
+			id:          "local:",
+			pending:     true,
+			errContains: "invalid provider user ID",
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
-			cfg, runtime := test.CreateTestConfigs(t)
-			cfg.Auth.LinkingMode = "email"
-			log := logger.NewLogger().WithTestConfig()
-			log.Init()
-			tdb, err := test.NewTestDatabase()
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
-			factory := service.NewStoreFactory(service.StoreFactoryInput{
-				Database: tdb.DB(), DatabaseType: model.DatabaseTypeSQLite,
-			})
-			identity, err := service.NewIdentityService(service.IdentityServiceInput{
-				Config: &cfg, Runtime: &runtime, StoreFactory: factory,
-			})
-			require.NoError(t, err)
-			sessions := service.NewSessionsService(service.SessionsServiceInput{
-				Config: &cfg, Runtime: &runtime, StoreFactory: factory, Identity: identity,
-			})
-			auth, err := service.NewAuthService(service.AuthServiceInput{
-				Config: &cfg, Runtime: &runtime, Log: log, Ding: ding.New(t.Context()),
-			})
-			require.NoError(t, err)
-			middleware := NewContextMiddleware(ContextMiddlewareInput{
-				Log: log, StaticConfig: &cfg, RuntimeConfig: &runtime,
-				AuthService: auth, Identity: identity, Session: sessions,
-			})
-
 			local, err := identity.Store(t.Context(), service.StoreIdentityParams{
-				Username: "attruser", Email: "alice@example.com", Name: "Alice",
-				ProviderType: model.ProviderLocal, ProviderID: "local", ProviderUserID: tc.id,
+				Username:       "attruser",
+				Email:          "alice@example.com",
+				Name:           "Alice",
+				ProviderType:   model.ProviderLocal,
+				ProviderID:     "local",
+				ProviderUserID: tc.id,
 			})
 			require.NoError(t, err)
+
 			linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
-				Username: "testuser", Email: "alice@example.com", Name: "Linked Name",
-				ProviderType: model.ProviderOAuth, ProviderID: "github", ProviderUserID: "github-alice",
+				Username:       "testuser",
+				Email:          "alice@example.com",
+				Name:           "Linked Name",
+				ProviderType:   model.ProviderOAuth,
+				ProviderID:     "github",
+				ProviderUserID: "github-alice",
 			})
 			require.NoError(t, err)
 			require.Equal(t, local.UserUUID, linked.UserUUID)
+
 			session, err := sessions.Create(t.Context(), local.UUID, model.SessionContext{
 				Local: model.SessionLocalContext{TOTPPending: tc.pending},
 			})
@@ -476,30 +536,35 @@ func TestContextMiddleware_LinkedLocalIdentity(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/test", nil)
+
 			ctx, err := middleware.cookieAuth(c, session.UUID)
 			cookies := recorder.Result().Cookies()
+
 			if tc.errContains != "" {
 				require.ErrorContains(t, err, tc.errContains)
 				assert.Nil(t, ctx)
 				assert.Empty(t, cookies)
 				return
 			}
+
 			require.NoError(t, err)
 			require.NotNil(t, ctx)
+
 			assert.Equal(t, "testuser", ctx.GetUsername())
 			assert.Equal(t, tc.id, ctx.GetProviderUserID())
 			assert.Equal(t, !tc.pending, ctx.Authenticated)
+
 			if tc.pending {
 				assert.Empty(t, cookies)
-			} else {
-				require.Len(t, cookies, 1)
-				assert.Equal(t, runtime.SessionCookieName, cookies[0].Name)
-				assert.Equal(t, session.UUID, cookies[0].Value)
-				assert.Equal(t, "Alice Smith", ctx.Local.Attributes.Name)
-				assert.Equal(t, "alice@example.com", ctx.Local.Attributes.Email)
+				return
 			}
 
-			t.Cleanup(func() { require.NoError(t, tdb.Close()) })
+			require.Len(t, cookies, 1)
+			assert.Equal(t, runtime.SessionCookieName, cookies[0].Name)
+			assert.Equal(t, session.UUID, cookies[0].Value)
+
+			assert.Equal(t, "Alice Smith", ctx.Local.Attributes.Name)
+			assert.Equal(t, "alice@example.com", ctx.Local.Attributes.Email)
 		})
 	}
 }

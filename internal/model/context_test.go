@@ -318,18 +318,36 @@ func TestUserContext_GetProviderUserID(t *testing.T) {
 		provider    ProviderType
 		id          string
 	}{
-		{description: "local username keeps prefix", provider: ProviderLocal, id: "local:alice"},
-		{description: "OAuth subject is unchanged", provider: ProviderOAuth, id: "local:alice"},
-		{description: "LDAP DN is unchanged", provider: ProviderLDAP, id: "uid=alice,dc=example,dc=com"},
-		{description: "Tailscale user ID is unchanged", provider: ProviderTailscale, id: "tailscale-alice"},
+		{
+			description: "local username keeps prefix",
+			provider:    ProviderLocal,
+			id:          "local:alice",
+		},
+		{
+			description: "OAuth subject is unchanged",
+			provider:    ProviderOAuth,
+			id:          "local:alice",
+		},
+		{
+			description: "LDAP DN is unchanged",
+			provider:    ProviderLDAP,
+			id:          "uid=alice,dc=example,dc=com",
+		},
+		{
+			description: "Tailscale user ID is unchanged",
+			provider:    ProviderTailscale,
+			id:          "tailscale-alice",
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
 			context, err := new(UserContext).NewFromSession(SessionGetResult{}, IdentityResult{
-				ProviderType: tc.provider, ProviderUserID: tc.id,
+				ProviderType:   tc.provider,
+				ProviderUserID: tc.id,
 			})
 			require.NoError(t, err)
+
 			assert.Equal(t, tc.id, context.GetProviderUserID())
 		})
 	}
@@ -338,88 +356,83 @@ func TestUserContext_GetProviderUserID(t *testing.T) {
 func TestUserContext_GetAuthUsername(t *testing.T) {
 	testCases := []struct {
 		description string
-		context     UserContext
+		provider    ProviderType
+		id          string
+		username    string
+		basicAuth   bool
 		expect      string
 		expectErr   bool
 	}{
 		{
 			description: "local identity overrides linked username",
-			context: UserContext{
-				Provider: ProviderLocal,
-				Local: &LocalContext{BaseContext: BaseContext{
-					ProviderUserID: "local:alice", Username: "admin",
-				}},
-			},
-			expect: "alice",
+			provider:    ProviderLocal,
+			id:          "local:alice",
+			username:    "admin",
+			expect:      "alice",
 		},
 		{
 			description: "basic auth uses local identity",
-			context: UserContext{
-				Provider:  ProviderLocal,
-				BasicAuth: true,
-				Local: &LocalContext{BaseContext: BaseContext{
-					ProviderUserID: "local:alice", Username: "admin",
-				}},
-			},
-			expect: "alice",
+			provider:    ProviderLocal,
+			id:          "local:alice",
+			username:    "admin",
+			basicAuth:   true,
+			expect:      "alice",
 		},
 		{
 			description: "missing local ID is rejected",
-			context: UserContext{
-				Provider: ProviderLocal, Local: &LocalContext{BaseContext: BaseContext{Username: "admin"}},
-			},
-			expectErr: true,
+			provider:    ProviderLocal,
+			username:    "admin",
+			expectErr:   true,
 		},
 		{
 			description: "wrong local prefix is rejected",
-			context: UserContext{
-				Provider: ProviderLocal,
-				Local: &LocalContext{BaseContext: BaseContext{
-					ProviderUserID: "alice", Username: "admin",
-				}},
-			},
-			expectErr: true,
+			provider:    ProviderLocal,
+			id:          "alice",
+			username:    "admin",
+			expectErr:   true,
 		},
 		{
 			description: "empty local username is rejected",
-			context: UserContext{
-				Provider: ProviderLocal,
-				Local: &LocalContext{BaseContext: BaseContext{
-					ProviderUserID: "local:", Username: "admin",
-				}},
-			},
-			expectErr: true,
+			provider:    ProviderLocal,
+			id:          "local:",
+			username:    "admin",
+			expectErr:   true,
 		},
 		{
 			description: "OAuth username is unchanged",
-			context: UserContext{
-				Provider: ProviderOAuth,
-				OAuth: &OAuthContext{BaseContext: BaseContext{
-					ProviderUserID: "subject-123", Username: "alice",
-				}},
-			},
-			expect: "alice",
+			provider:    ProviderOAuth,
+			id:          "subject-123",
+			username:    "alice",
+			expect:      "alice",
 		},
 		{
 			description: "LDAP username is not its DN",
-			context: UserContext{
-				Provider: ProviderLDAP,
-				LDAP: &LDAPContext{BaseContext: BaseContext{
-					ProviderUserID: "uid=alice,dc=example,dc=com", Username: "alice",
-				}},
-			},
-			expect: "alice",
+			provider:    ProviderLDAP,
+			id:          "uid=alice,dc=example,dc=com",
+			username:    "alice",
+			expect:      "alice",
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
-			username, err := tc.context.GetAuthUsername()
+			ctx, err := new(UserContext).NewFromSession(SessionGetResult{}, IdentityResult{
+				ProviderType:   tc.provider,
+				ProviderUserID: tc.id,
+				Username:       tc.username,
+			})
+			require.NoError(t, err)
+
+			ctx.BasicAuth = tc.basicAuth
+
+			username, err := ctx.GetAuthUsername()
+
 			if tc.expectErr {
 				require.Error(t, err)
 				assert.Empty(t, username)
 				return
 			}
+
 			require.NoError(t, err)
 			assert.Equal(t, tc.expect, username)
 		})

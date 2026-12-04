@@ -1124,51 +1124,88 @@ func TestProxyController(t *testing.T) {
 }
 
 func TestProxyController_LocalIdentity(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	policy, err := service.NewPolicyEngine(service.PolicyEngineInput{Config: &cfg, Log: log})
+	require.NoError(t, err)
+
+	policy.RegisterRule(service.RuleUserAllowed, &service.UserAllowedRule{Log: log})
+	policy.RegisterRule(service.RuleAuthEnabled, &service.AuthEnabledRule{Log: log})
+	policy.RegisterRule(service.RuleIPAllowed, &service.IPAllowedRule{Log: log, Config: cfg})
+	policy.RegisterRule(service.RuleIPBypassed, &service.IPBypassedRule{Log: log, Config: cfg})
+
+	acls := service.NewAccessControlsService(service.AccessControlServiceInput{
+		Config:  &cfg,
+		Runtime: &runtime,
+		Log:     log,
+	})
+
+	user := model.UserContext{
+		Authenticated: true,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				Username: "admin",
+				Name:     "Linked Name",
+				Email:    "alice@example.com",
+			},
+		},
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("context", &user)
+	})
+
+	NewProxyController(ProxyControllerInput{
+		Log:           log,
+		Config:        &cfg,
+		RuntimeConfig: &runtime,
+		RouterGroup:   router.Group("/api"),
+		ACLsService:   acls,
+		PolicyEngine:  policy,
+	})
+
 	testCases := []struct {
 		description string
 		id          string
 		allow       string
 		status      int
 	}{
-		{description: "forward local name", id: "local:testuser", status: http.StatusOK},
-		{description: "allow local name", id: "local:testuser", allow: "testuser", status: http.StatusOK},
-		{description: "alias cannot grant access", id: "local:testuser", allow: "admin", status: http.StatusForbidden},
-		{description: "missing local ID", status: http.StatusInternalServerError},
+		{
+			description: "forward local name",
+			id:          "local:testuser",
+			status:      http.StatusOK,
+		},
+		{
+			description: "allow local name",
+			id:          "local:testuser",
+			allow:       "testuser",
+			status:      http.StatusOK,
+		},
+		{
+			description: "alias cannot grant access",
+			id:          "local:testuser",
+			allow:       "admin",
+			status:      http.StatusForbidden,
+		},
+		{
+			description: "missing local ID",
+			status:      http.StatusInternalServerError,
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
-			cfg, runtime := test.CreateTestConfigs(t)
 			cfg.Apps["local"] = model.App{
 				Config: model.AppConfig{Domain: "local.example.com"},
 				Users:  model.AppUsers{Allow: tc.allow},
 			}
-			log := logger.NewLogger().WithTestConfig()
-			log.Init()
-			policy, err := service.NewPolicyEngine(service.PolicyEngineInput{Config: &cfg, Log: log})
-			require.NoError(t, err)
-			policy.RegisterRule(service.RuleUserAllowed, &service.UserAllowedRule{Log: log})
-			policy.RegisterRule(service.RuleAuthEnabled, &service.AuthEnabledRule{Log: log})
-			policy.RegisterRule(service.RuleIPAllowed, &service.IPAllowedRule{Log: log, Config: cfg})
-			policy.RegisterRule(service.RuleIPBypassed, &service.IPBypassedRule{Log: log, Config: cfg})
-			acls := service.NewAccessControlsService(service.AccessControlServiceInput{
-				Config: &cfg, Runtime: &runtime, Log: log,
-			})
-
-			gin.SetMode(gin.TestMode)
-			router := gin.New()
-			router.Use(func(c *gin.Context) {
-				c.Set("context", &model.UserContext{
-					Authenticated: true, Provider: model.ProviderLocal,
-					Local: &model.LocalContext{BaseContext: model.BaseContext{
-						ProviderUserID: tc.id, Username: "admin", Name: "Linked Name", Email: "alice@example.com",
-					}},
-				})
-			})
-			NewProxyController(ProxyControllerInput{
-				Log: log, Config: &cfg, RuntimeConfig: &runtime,
-				RouterGroup: router.Group("/api"), ACLsService: acls, PolicyEngine: policy,
-			})
+			user.Local.ProviderUserID = tc.id
 
 			req := httptest.NewRequest(http.MethodGet, "/api/auth/traefik", nil)
 			req.Header.Set("x-forwarded-host", "local.example.com")
@@ -1178,13 +1215,15 @@ func TestProxyController_LocalIdentity(t *testing.T) {
 			router.ServeHTTP(recorder, req)
 
 			require.Equal(t, tc.status, recorder.Code)
-			if tc.status == http.StatusOK {
-				assert.Equal(t, "testuser", recorder.Header().Get("Remote-User"))
-				assert.Equal(t, "Linked Name", recorder.Header().Get("Remote-Name"))
-				assert.Equal(t, "alice@example.com", recorder.Header().Get("Remote-Email"))
-			} else {
+
+			if tc.status != http.StatusOK {
 				assert.Empty(t, recorder.Header().Get("Remote-User"))
+				return
 			}
+
+			assert.Equal(t, "testuser", recorder.Header().Get("Remote-User"))
+			assert.Equal(t, "Linked Name", recorder.Header().Get("Remote-Name"))
+			assert.Equal(t, "alice@example.com", recorder.Header().Get("Remote-Email"))
 		})
 	}
 }
