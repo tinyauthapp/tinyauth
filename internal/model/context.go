@@ -322,7 +322,7 @@ func (c *CSRFContext) NewFromGin(ginctx *gin.Context) (*CSRFContext, error) {
 	csrfContextValue, exists := ginctx.Get("csrf")
 
 	if !exists {
-		return nil, ErrUserContextNotFound
+		return nil, ErrCSRFContextNotFound
 	}
 
 	csrfContext, ok := csrfContextValue.(*CSRFContext)

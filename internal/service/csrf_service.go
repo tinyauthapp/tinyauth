@@ -2,6 +2,7 @@ package service
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -61,7 +62,7 @@ func (s *CSRFService) Verify(c *gin.Context) error {
 
 	header := c.GetHeader("x-csrf-token")
 
-	if s.hash(ctx.Secret) == header {
+	if subtle.ConstantTimeCompare([]byte(s.hash(ctx.Secret)), []byte(header)) == 1 {
 		return nil
 	}
 

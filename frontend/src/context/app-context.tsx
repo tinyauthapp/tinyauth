@@ -1,35 +1,45 @@
-import {
-  appContextSchema,
-  AppContextSchema,
-} from "@/schemas/app-context-schema";
-import { createContext, useContext } from "react";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { appContextSchema, type AppContextSchema } from "@/schemas/app-context-schema";
+import { createContext, useCallback, useContext } from "react";
+import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import axios from "axios";
 
-const AppContext = createContext<AppContextSchema | null>(null);
+const appQuery = queryOptions({
+  queryKey: ["app"],
+  queryFn: async () => {
+    const { data } = await axios.get("/api/context/app");
+    return appContextSchema.parse(data);
+  },
+});
+
+type AppContextValue = AppContextSchema & {
+  invalidate: () => Promise<AppContextSchema | undefined>;
+};
+
+const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppContextProvider = ({
   children,
 }: {
   children: React.ReactNode;
 }) => {
-  const { isFetching, data, error } = useSuspenseQuery({
-    queryKey: ["app"],
-    queryFn: () => axios.get("/api/context/app").then((res) => res.data),
-  });
+  const queryClient = useQueryClient();
+  const { isFetching, data, error } = useSuspenseQuery(appQuery);
+  const invalidate = useCallback(async () => {
+    await queryClient.invalidateQueries(
+      { queryKey: appQuery.queryKey },
+      { cancelRefetch: false, throwOnError: true },
+    );
+    return queryClient.getQueryData(appQuery.queryKey);
+  }, [queryClient]);
 
   if (error && !isFetching) {
     throw error;
   }
 
-  const validated = appContextSchema.safeParse(data);
-
-  if (validated.success === false) {
-    throw validated.error;
-  }
-
   return (
-    <AppContext.Provider value={validated.data}>{children}</AppContext.Provider>
+    <AppContext.Provider value={{ ...data, invalidate }}>
+      {children}
+    </AppContext.Provider>
   );
 };
 
