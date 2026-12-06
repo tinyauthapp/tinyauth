@@ -7,9 +7,9 @@ import (
 	"github.com/steveiliop56/ding"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tinyauthapp/tinyauth/internal/test"
 
 	"github.com/tinyauthapp/tinyauth/internal/model"
-	"github.com/tinyauthapp/tinyauth/internal/repository/memory"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
 )
 
@@ -67,14 +67,20 @@ func TestCompileUserinfo(t *testing.T) {
 	ctx := context.TODO()
 	dg := ding.New(ctx)
 
-	store := memory.New()
+	tdb, err := test.NewTestDatabase()
+	require.NoError(t, err)
+
+	storeFactory := NewStoreFactory(StoreFactoryInput{
+		DatabaseType: model.DatabaseTypeSQLite,
+		Database:     tdb.DB(),
+	})
 
 	svc, err := NewOIDCService(OIDCServiceInput{
-		Log:     log,
-		Config:  &cfg,
-		Runtime: &runtime,
-		Queries: store,
-		Ding:    dg,
+		Log:          log,
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: storeFactory,
+		Ding:         dg,
 	})
 	require.NoError(t, err)
 
@@ -199,6 +205,412 @@ func TestCompileUserinfo(t *testing.T) {
 			}
 			info := svc.CompileUserinfo(user, test.scope)
 			test.run(t, info)
+		})
+	}
+
+	t.Cleanup(func() {
+		tdb.Close()
+	})
+}
+
+func oidcTestUser(t *testing.T, provider model.ProviderType, providerID, id, username string) model.UserContext {
+	t.Helper()
+
+	user, err := new(model.UserContext).NewFromSession(model.SessionGetResult{}, model.IdentityResult{
+		ProviderType:   provider,
+		Provider:       providerID,
+		ProviderUserID: id,
+		Username:       username,
+	})
+	require.NoError(t, err)
+
+	return *user
+}
+
+func TestOIDCService_CreateSub(t *testing.T) {
+	svc := &OIDCService{config: &model.Config{}}
+
+	testCases := []struct {
+		description string
+		provider    model.ProviderType
+		basicAuth   bool
+		legacySub   bool
+		providerID  string
+		id          string
+		username    string
+		client      string
+		expect      string
+		errContains string
+	}{
+		{
+			description: "local identity",
+			id:          "local:alice",
+			username:    "alice",
+			expect:      "e8fe3122-5641-50d8-a6f8-4bd1b3727993",
+		},
+		{
+			description: "local profile rename",
+			id:          "local:alice",
+			username:    "admin",
+			expect:      "e8fe3122-5641-50d8-a6f8-4bd1b3727993",
+		},
+		{
+			description: "different local identity",
+			id:          "local:bob",
+			username:    "alice",
+			expect:      "ec695a4c-cacb-5dd1-ad41-10913120de53",
+		},
+		{
+			description: "local Basic Auth cannot create an OIDC subject",
+			basicAuth:   true,
+			id:          "local:alice",
+			username:    "alice",
+			errContains: ErrOIDCBasicAuth.Error(),
+		},
+		{
+			description: "LDAP Basic Auth cannot create a legacy subject",
+			provider:    model.ProviderLDAP,
+			basicAuth:   true,
+			legacySub:   true,
+			id:          "uid=alice,dc=example,dc=com",
+			username:    "alice",
+			errContains: ErrOIDCBasicAuth.Error(),
+		},
+		{
+			description: "OAuth subject",
+			provider:    model.ProviderOAuth,
+			providerID:  "github",
+			id:          "alice-id",
+			username:    "alice",
+			expect:      "75a97f88-b66e-5b3b-b483-35de352cbbba",
+		},
+		{
+			description: "OAuth profile rename",
+			provider:    model.ProviderOAuth,
+			providerID:  "github",
+			id:          "alice-id",
+			username:    "admin",
+			expect:      "75a97f88-b66e-5b3b-b483-35de352cbbba",
+		},
+		{
+			description: "different OAuth identity",
+			provider:    model.ProviderOAuth,
+			providerID:  "github",
+			id:          "bob-id",
+			username:    "alice",
+			expect:      "c2e19ff9-58b0-586c-bc53-8d5ae7575892",
+		},
+		{
+			description: "different OAuth provider",
+			provider:    model.ProviderOAuth,
+			providerID:  "gitlab",
+			id:          "alice-id",
+			username:    "alice",
+			expect:      "412512cc-5eb6-51f8-875e-0de6f53ca726",
+		},
+		{
+			description: "LDAP DN",
+			provider:    model.ProviderLDAP,
+			id:          "uid=alice,dc=example,dc=com",
+			username:    "alice",
+			expect:      "0bc9afbb-30a5-5ca0-8b75-80748098d738",
+		},
+		{
+			description: "different provider type",
+			provider:    model.ProviderOAuth,
+			providerID:  "ldap",
+			id:          "uid=alice,dc=example,dc=com",
+			username:    "alice",
+			expect:      "be39dfe4-8292-5a14-b97d-deecbfb6eaf7",
+		},
+		{
+			description: "Tailscale identity",
+			provider:    model.ProviderTailscale,
+			id:          "tailscale-alice",
+			username:    "alice",
+			expect:      "51f8337c-57eb-575f-ade2-bb8e6c9f07d9",
+		},
+		{
+			description: "different client",
+			id:          "local:alice",
+			username:    "alice",
+			client:      "other-client",
+			expect:      "25275726-0be7-5b21-9f8a-643acbe1d19e",
+		},
+		{
+			description: "colon in user ID",
+			provider:    model.ProviderOAuth,
+			providerID:  "example",
+			id:          "alice:github",
+			username:    "alice",
+			expect:      "06a3ba4d-ecdf-5962-90ba-9b486e2bba90",
+		},
+		{
+			description: "colon in provider ID",
+			provider:    model.ProviderOAuth,
+			providerID:  "github:example",
+			id:          "alice",
+			username:    "alice",
+			expect:      "1d0555f4-0e27-5f15-9704-fcfdd6709c5f",
+		},
+		{
+			description: "missing local ID",
+			username:    "admin",
+			errContains: "invalid local provider user ID",
+		},
+		{
+			description: "wrong local prefix",
+			id:          "alice",
+			username:    "admin",
+			errContains: "invalid local provider user ID",
+		},
+		{
+			description: "missing OAuth ID",
+			provider:    model.ProviderOAuth,
+			providerID:  "github",
+			username:    "alice",
+			errContains: "missing provider user ID",
+		},
+		{
+			description: "missing OAuth provider",
+			provider:    model.ProviderOAuth,
+			id:          "alice-id",
+			username:    "alice",
+			errContains: "missing provider ID",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			svc.config.OIDC.LegacySubEnabled = tc.legacySub
+
+			user := oidcTestUser(t, tc.provider, tc.providerID, tc.id, tc.username)
+			user.BasicAuth = tc.basicAuth
+
+			client := "client"
+			if tc.client != "" {
+				client = tc.client
+			}
+
+			sub, err := svc.CreateSub(user, client)
+
+			if tc.errContains != "" {
+				require.ErrorContains(t, err, tc.errContains)
+				assert.Empty(t, sub)
+
+				code, err := svc.CreateCode(AuthorizeRequest{ClientID: client}, user)
+				require.ErrorContains(t, err, tc.errContains)
+				assert.Empty(t, code)
+				return
+			}
+
+			require.NoError(t, err)
+
+			assert.Len(t, sub, 36)
+			assert.Equal(t, tc.expect, sub)
+		})
+	}
+}
+
+func TestOIDCService_CreateSubLegacy(t *testing.T) {
+	cfg := model.NewDefaultConfiguration(model.RuntimeEnvUnknown)
+	svc := &OIDCService{config: cfg}
+
+	testCases := []struct {
+		description string
+		provider    model.ProviderType
+		id          string
+		username    string
+		expect      string
+	}{
+		{
+			description: "local username",
+			id:          "local:alice",
+			username:    "alice",
+			expect:      "53e2221d-9447-5472-acec-3a8bf8f4cbe2",
+		},
+		{
+			description: "linked local username",
+			id:          "local:alice",
+			username:    "admin",
+			expect:      "8563041c-1064-5570-8409-2e6ce4432e04",
+		},
+		{
+			description: "OAuth username",
+			provider:    model.ProviderOAuth,
+			id:          "alice-id",
+			username:    "admin",
+			expect:      "8563041c-1064-5570-8409-2e6ce4432e04",
+		},
+		{
+			description: "provider identity is not required",
+			provider:    model.ProviderOAuth,
+			username:    "alice",
+			expect:      "53e2221d-9447-5472-acec-3a8bf8f4cbe2",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			user := oidcTestUser(t, tc.provider, "github", tc.id, tc.username)
+
+			sub, err := svc.CreateSub(user, "client")
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.expect, sub)
+		})
+	}
+}
+
+func TestOIDCService_ConsentIdentity(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+	cfg.Auth.LinkingMode = "email"
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	factory := newTestStoreFactory(t)
+	identity, err := NewIdentityService(IdentityServiceInput{
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: factory,
+	})
+	require.NoError(t, err)
+
+	svc, err := NewOIDCService(OIDCServiceInput{
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: factory,
+		Log:          log,
+		Ding:         ding.New(t.Context()),
+	})
+	require.NoError(t, err)
+
+	store, err := factory.ProvideStore()
+	require.NoError(t, err)
+
+	local := oidcTestUser(t, model.ProviderLocal, "local", "local:alice", "alice")
+	oauth := oidcTestUser(t, model.ProviderOAuth, "github", "alice-id", "alice")
+
+	basic := local
+	basic.BasicAuth = true
+
+	testCases := []struct {
+		description string
+		grant       model.UserContext
+		user        model.UserContext
+		client      string
+		shared      bool
+		wantErr     error
+	}{
+		{
+			description: "local profile rename",
+			grant:       local,
+			shared:      true,
+			user:        oidcTestUser(t, model.ProviderLocal, "local", "local:alice", "admin"),
+		},
+		{
+			description: "different local account",
+			grant:       local,
+			user:        oidcTestUser(t, model.ProviderLocal, "local", "local:bob", "alice"),
+		},
+		{
+			description: "local and OAuth isolation",
+			grant:       local,
+			user:        oidcTestUser(t, model.ProviderOAuth, "github", "local:alice", "alice"),
+		},
+		{
+			description: "different OAuth account",
+			grant:       oauth,
+			user:        oidcTestUser(t, model.ProviderOAuth, "github", "bob-id", "alice"),
+		},
+		{
+			description: "different OAuth provider",
+			grant:       oauth,
+			user:        oidcTestUser(t, model.ProviderOAuth, "gitlab", "alice-id", "alice"),
+		},
+		{
+			description: "OAuth profile rename",
+			grant:       oauth,
+			shared:      true,
+			user:        oidcTestUser(t, model.ProviderOAuth, "github", "alice-id", "admin"),
+		},
+		{
+			description: "Basic Auth cannot read or update the local session's consent",
+			grant:       local,
+			user:        basic,
+			wantErr:     ErrOIDCBasicAuth,
+		},
+		{
+			description: "different client",
+			grant:       local,
+			user:        local,
+			client:      "trusted-client-id",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			err := store.DeleteOIDCConsentByClientID(t.Context(), "some-client-id")
+			require.NoError(t, err)
+
+			err = store.DeleteOIDCConsentByClientID(t.Context(), "trusted-client-id")
+			require.NoError(t, err)
+
+			for _, user := range []model.UserContext{tc.grant, tc.user} {
+				_, err = identity.Store(t.Context(), StoreIdentityParams{
+					Username:       user.GetUsername(),
+					Email:          "alice@example.com",
+					Name:           "Alice",
+					ProviderType:   user.Provider,
+					ProviderID:     user.GetProviderID(),
+					ProviderUserID: user.GetProviderUserID(),
+				})
+				require.NoError(t, err)
+			}
+
+			_, err = svc.UpsertOIDCConsent(t.Context(), tc.grant, "openid", "some-client-id")
+			require.NoError(t, err)
+
+			client := "some-client-id"
+			if tc.client != "" {
+				client = tc.client
+			}
+
+			consent, err := svc.GetOIDCConsent(t.Context(), tc.user, client)
+
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, consent)
+
+				_, err = svc.UpsertOIDCConsent(t.Context(), tc.user, "profile", client)
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+
+			if tc.shared {
+				require.NotNil(t, consent)
+				assert.Equal(t, "openid", consent.Scope)
+			} else {
+				assert.Nil(t, consent)
+			}
+
+			updated, err := svc.UpsertOIDCConsent(t.Context(), tc.user, "profile", client)
+			require.NoError(t, err)
+
+			original, err := svc.GetOIDCConsent(t.Context(), tc.grant, "some-client-id")
+			require.NoError(t, err)
+			require.NotNil(t, original)
+
+			if tc.shared {
+				assert.Equal(t, "openid profile", updated.Scope)
+				assert.Equal(t, updated, *original)
+			} else {
+				assert.Equal(t, "profile", updated.Scope)
+				assert.Equal(t, "openid", original.Scope)
+			}
 		})
 	}
 }

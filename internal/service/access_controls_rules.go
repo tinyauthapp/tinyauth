@@ -36,6 +36,12 @@ func (rule *UserAllowedRule) Evaluate(ctx *ACLContext) Effect {
 		return EffectDeny
 	}
 
+	username, err := ctx.UserContext.GetAuthUsername()
+	if err != nil {
+		rule.Log.App.Warn().Err(err).Msg("Invalid user identity, denying access")
+		return EffectDeny
+	}
+
 	if ctx.ACLs == nil {
 		return EffectAbstain
 	}
@@ -60,13 +66,13 @@ func (rule *UserAllowedRule) Evaluate(ctx *ACLContext) Effect {
 
 	if ctx.ACLs.Users.Block != "" {
 		rule.Log.App.Debug().Msg("Checking users block list")
-		match, err := utils.CheckFilter(ctx.ACLs.Users.Block, ctx.UserContext.GetUsername())
+		match, err := utils.CheckFilter(ctx.ACLs.Users.Block, username)
 		if err != nil {
-			rule.Log.App.Warn().Err(err).Str("item", ctx.UserContext.GetUsername()).Msg("Invalid entry in users block list")
+			rule.Log.App.Warn().Err(err).Str("item", username).Msg("Invalid entry in users block list")
 			return EffectDeny
 		}
 		if match {
-			rule.Log.App.Debug().Str("username", ctx.UserContext.GetUsername()).Msg("User is in users block list, denying access")
+			rule.Log.App.Debug().Str("username", username).Msg("User is in users block list, denying access")
 			return EffectDeny
 		}
 		return EffectAllow
@@ -74,22 +80,22 @@ func (rule *UserAllowedRule) Evaluate(ctx *ACLContext) Effect {
 
 	rule.Log.App.Debug().Msg("Checking users allow list")
 
-	match, err := utils.CheckFilter(ctx.ACLs.Users.Allow, ctx.UserContext.GetUsername())
+	match, err := utils.CheckFilter(ctx.ACLs.Users.Allow, username)
 
 	if err != nil {
 		if errors.Is(err, utils.ErrFilterEmpty) {
 			return EffectAbstain
 		}
-		rule.Log.App.Warn().Err(err).Str("item", ctx.UserContext.GetUsername()).Msg("Invalid entry in users allow list")
+		rule.Log.App.Warn().Err(err).Str("item", username).Msg("Invalid entry in users allow list")
 		return EffectDeny
 	}
 
 	if match {
-		rule.Log.App.Debug().Str("username", ctx.UserContext.GetUsername()).Msg("User is in users allow list, allowing access")
+		rule.Log.App.Debug().Str("username", username).Msg("User is in users allow list, allowing access")
 		return EffectAllow
 	}
 
-	rule.Log.App.Debug().Str("username", ctx.UserContext.GetUsername()).Msg("User is not in users allow list, denying access")
+	rule.Log.App.Debug().Str("username", username).Msg("User is not in users allow list, denying access")
 	return EffectDeny
 }
 
@@ -116,8 +122,8 @@ func (rule *OAuthGroupRule) Evaluate(ctx *ACLContext) Effect {
 		return EffectAllow
 	}
 
-	if _, ok := model.OverrideProviders[ctx.UserContext.OAuth.ID]; ok {
-		rule.Log.App.Debug().Str("provider", ctx.UserContext.OAuth.ID).Msg("Provider override detected, skipping group check")
+	if _, ok := model.OverrideProviders[ctx.UserContext.OAuth.ProviderID]; ok {
+		rule.Log.App.Debug().Str("provider", ctx.UserContext.OAuth.ProviderID).Msg("Provider override detected, skipping group check")
 		return EffectAllow
 	}
 

@@ -22,6 +22,7 @@ func (app *BootstrapApp) setupRouter() error {
 	gin.SetMode(gin.ReleaseMode)
 
 	engine := gin.New()
+	engine.ContextWithFallback = true
 	engine.Use(gin.Recovery())
 
 	if len(app.config.Auth.TrustedProxies) > 0 {
@@ -201,7 +202,7 @@ func (app *BootstrapApp) serve(listener net.Listener, server *http.Server, ctx c
 		if err != nil {
 			app.log.App.Error().Err(err).Msgf("Failed to shutdown %s listener gracefully", name)
 		}
-		listener.Close()
+		_ = listener.Close()
 	}
 
 	go func() {
