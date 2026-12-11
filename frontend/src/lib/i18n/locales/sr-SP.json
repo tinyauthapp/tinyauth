@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Одјављени",
   "logoutSuccessSubtitle": "Одјављени сте",
   "logoutTitle": "Одјава",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Тренутно сте пријављени као <code>{{username}}</code>. Кликните на дугме испод да се одјавите.",
   "logoutOauthSubtitle": "Тренутно сте пријављени као <code>{{username}}</code> користећи {{provider}} OAuth провајдера. Кликните на дугме испод да се одјавите.",
   "notFoundTitle": "Страница није пронађена",
