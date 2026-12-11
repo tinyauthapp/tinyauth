@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Ви вийшли",
   "logoutSuccessSubtitle": "Ви вийшли з системи",
   "logoutTitle": "Вийти",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Ви увійшли як <code>{{username}}</code>. Натисніть кнопку нижче для виходу.",
   "logoutOauthSubtitle": "Наразі ви увійшли як <code>{{username}}</code> використовуючи провайдера {{provider}} OAuth. Натисніть кнопку нижче, щоб вийти.",
   "notFoundTitle": "Сторінку не знайдено",
