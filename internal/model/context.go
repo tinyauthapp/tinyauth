@@ -6,25 +6,55 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tinyauthapp/tinyauth/internal/repository"
 )
 
 var (
 	ErrUserContextNotFound = errors.New("user context not found")
+	ErrCSRFContextNotFound = errors.New("csrf context not found")
 )
 
 type ProviderType int
 
 const (
 	ProviderLocal ProviderType = iota
-	ProviderBasicAuth
 	ProviderOAuth
 	ProviderLDAP
 	ProviderTailscale
 )
 
+func (t ProviderType) String() string {
+	switch t {
+	case ProviderLocal:
+		return "local"
+	case ProviderOAuth:
+		return "oauth"
+	case ProviderLDAP:
+		return "ldap"
+	case ProviderTailscale:
+		return "tailscale"
+	default:
+		return "unknown"
+	}
+}
+
+func ProviderFromString(s string) (ProviderType, error) {
+	switch s {
+	case "local":
+		return ProviderLocal, nil
+	case "oauth":
+		return ProviderOAuth, nil
+	case "ldap":
+		return ProviderLDAP, nil
+	case "tailscale":
+		return ProviderTailscale, nil
+	default:
+		return ProviderLocal, errors.New("unknown provider")
+	}
+}
+
 type UserContext struct {
 	Authenticated bool
+	BasicAuth     bool // This request was authenticated using HTTP Basic credentials.
 	Provider      ProviderType
 	AuthTime      time.Time
 	Local         *LocalContext
@@ -33,10 +63,15 @@ type UserContext struct {
 	Tailscale     *TailscaleContext
 }
 
+type CSRFContext struct {
+	Secret string
+}
+
 type BaseContext struct {
-	Username string
-	Name     string
-	Email    string
+	ProviderUserID string
+	Username       string
+	Name           string
+	Email          string
 }
 
 type LocalContext struct {
@@ -48,14 +83,16 @@ type LocalContext struct {
 type OAuthContext struct {
 	BaseContext
 	Groups      []string
-	Sub         string
 	DisplayName string
-	ID          string
+	ProviderID  string
 }
 
 type LDAPContext struct {
 	BaseContext
 	Groups []string
+	// LookupUsername is the username used during the original lookup;
+	// it may be different from the username in the identity.
+	LookupUsername string
 }
 
 type TailscaleContext struct {
@@ -80,7 +117,7 @@ func (c *UserContext) IsLDAP() bool {
 }
 
 func (c *UserContext) IsBasicAuth() bool {
-	return c.Provider == ProviderBasicAuth && c.Local != nil
+	return c.BasicAuth
 }
 
 func (c *UserContext) IsTailscale() bool {
@@ -108,61 +145,59 @@ func (c *UserContext) NewFromGin(ginctx *gin.Context) (*UserContext, error) {
 	return c, nil
 }
 
-// Compatability layer until we get an excuse to drop in database migrations
-func (c *UserContext) NewFromSession(session *repository.Session) (*UserContext, error) {
+func (c *UserContext) NewFromSession(session SessionGetResult, identity IdentityResult) (*UserContext, error) {
 	*c = UserContext{
-		Authenticated: !session.TotpPending,
-		AuthTime:      time.Unix(session.CreatedAt, 0).UTC(),
+		Authenticated: !session.SessionContext.Local.TOTPPending,
+		AuthTime:      time.Unix(session.Session.CreatedAt, 0).UTC(),
 	}
 
-	switch session.Provider {
-	case "local":
+	switch identity.ProviderType {
+	case ProviderLocal:
 		c.Provider = ProviderLocal
 		c.Local = &LocalContext{
-			BaseContext: BaseContext{
-				Username: session.Username,
-				Name:     session.Name,
-				Email:    session.Email,
-			},
-			TOTPPending: session.TotpPending,
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
+			TOTPPending:    session.SessionContext.Local.TOTPPending,
 		}
-	case "ldap":
+	case ProviderLDAP:
 		c.Provider = ProviderLDAP
 		c.LDAP = &LDAPContext{
-			BaseContext: BaseContext{
-				Username: session.Username,
-				Name:     session.Name,
-				Email:    session.Email,
-			},
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
+			Groups:         identity.IdentityContext.LDAP.Groups,
+			LookupUsername: identity.IdentityContext.LDAP.Username,
 		}
-	case "tailscale":
+	case ProviderTailscale:
 		c.Provider = ProviderTailscale
 		c.Tailscale = &TailscaleContext{
-			BaseContext: BaseContext{
-				Username: session.Username,
-				Name:     session.Name,
-				Email:    session.Email,
-			},
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
+			NodeName:       identity.IdentityContext.Tailscale.NodeName,
 		}
-	// By default we assume an unknown name which is oauth
-	default:
+	case ProviderOAuth:
 		c.Provider = ProviderOAuth
 		c.OAuth = &OAuthContext{
-			BaseContext: BaseContext{
-				Username: session.Username,
-				Name:     session.Name,
-				Email:    session.Email,
-			},
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
 			Groups: func() []string {
-				if session.OAuthGroups == "" {
+				if identity.IdentityContext.OAuth.Groups == "" {
 					return nil
 				}
-				return strings.Split(session.OAuthGroups, ",")
+				return strings.Split(identity.IdentityContext.OAuth.Groups, ",")
 			}(),
-			Sub:         session.OAuthSub,
-			DisplayName: session.OAuthName,
-			ID:          session.Provider,
+			DisplayName: identity.IdentityContext.OAuth.DisplayName,
+			ProviderID:  identity.Provider,
 		}
+	default:
+		return nil, errors.New("unknown provider")
 	}
 
 	return c, nil
@@ -170,7 +205,7 @@ func (c *UserContext) NewFromSession(session *repository.Session) (*UserContext,
 
 func (c *UserContext) getBaseContext() *BaseContext {
 	switch c.Provider {
-	case ProviderLocal, ProviderBasicAuth:
+	case ProviderLocal:
 		if c.Local == nil {
 			return nil
 		}
@@ -195,12 +230,33 @@ func (c *UserContext) getBaseContext() *BaseContext {
 	}
 }
 
+// GetProviderUserID returns the raw user ID scoped to its provider.
+func (c *UserContext) GetProviderUserID() string {
+	base := c.getBaseContext()
+	if base == nil {
+		return ""
+	}
+	return base.ProviderUserID
+}
+
 func (c *UserContext) GetUsername() string {
 	base := c.getBaseContext()
 	if base == nil {
 		return ""
 	}
 	return base.Username
+}
+
+// GetAuthUsername uses the local identity, not the mutable linked profile, for security decisions.
+func (c *UserContext) GetAuthUsername() (string, error) {
+	if c.Provider == ProviderLocal {
+		username, ok := strings.CutPrefix(c.GetProviderUserID(), "local:")
+		if !ok || username == "" {
+			return "", errors.New("invalid local provider user ID")
+		}
+		return username, nil
+	}
+	return c.GetUsername(), nil
 }
 
 func (c *UserContext) GetEmail() string {
@@ -221,12 +277,12 @@ func (c *UserContext) GetName() string {
 
 func (c *UserContext) GetProviderID() string {
 	switch c.Provider {
-	case ProviderBasicAuth, ProviderLocal:
+	case ProviderLocal:
 		return "local"
 	case ProviderLDAP:
 		return "ldap"
 	case ProviderOAuth:
-		return c.OAuth.ID
+		return c.OAuth.ProviderID
 	case ProviderTailscale:
 		return "tailscale"
 	default:
@@ -253,4 +309,21 @@ func (c *UserContext) TailscaleNodeName() string {
 		return c.Tailscale.NodeName
 	}
 	return ""
+}
+
+func (c *CSRFContext) NewFromGin(ginctx *gin.Context) (*CSRFContext, error) {
+	csrfContextValue, exists := ginctx.Get("csrf")
+
+	if !exists {
+		return nil, ErrCSRFContextNotFound
+	}
+
+	csrfContext, ok := csrfContextValue.(*CSRFContext)
+
+	if !ok || csrfContext == nil {
+		return nil, errors.New("invalid csrf context type")
+	}
+
+	*c = *csrfContext
+	return c, nil
 }

@@ -1,22 +1,13 @@
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { useUserContext } from "@/context/user-context";
-import { useMutation } from "@tanstack/react-query";
-import axios from "axios";
-import { useEffect, useRef, type ReactNode } from "react";
-import { Trans, useTranslation } from "react-i18next";
-import { Navigate, useLocation, useNavigate } from "react-router";
-import { toast } from "sonner";
-import {
-  searchParamsFromObject,
-  useScreenParams,
-} from "@/lib/hooks/screen-params";
+import {Button} from "@/components/ui/button";
+import {Card, CardDescription, CardFooter, CardHeader, CardTitle,} from "@/components/ui/card";
+import {useUserContext} from "@/context/user-context";
+import {useMutation} from "@tanstack/react-query";
+import {type ReactNode, useEffect, useRef} from "react";
+import {Trans, useTranslation} from "react-i18next";
+import {Navigate, useLocation, useNavigate} from "react-router";
+import {toast} from "sonner";
+import {searchParamsFromObject, useScreenParams,} from "@/lib/hooks/screen-params";
+import {useApi} from "@/lib/hooks/api";
 
 export const LogoutPage = () => {
   const { auth } = useUserContext();
@@ -60,11 +51,12 @@ export const LogoutPage = () => {
 };
 
 function useLogout(loginUrl: string) {
+  const api = useApi();
   const { t } = useTranslation();
   const redirectTimer = useRef<number | null>(null);
 
   const mutation = useMutation({
-    mutationFn: () => axios.post("/api/user/logout"),
+    mutationFn: () => api.post("user/logout"),
     mutationKey: ["logout"],
     onSuccess: () => {
       toast.success(t("logoutSuccessTitle"), {

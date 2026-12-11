@@ -40,11 +40,10 @@ var (
 )
 
 var (
-	ErrCodeExpired   = errors.New("code_expired")
-	ErrCodeNotFound  = errors.New("code_not_found")
 	ErrTokenNotFound = errors.New("token_not_found")
 	ErrTokenExpired  = errors.New("token_expired")
 	ErrInvalidClient = errors.New("invalid_client")
+	ErrOIDCBasicAuth = errors.New("basic auth is not supported for OIDC user authorization")
 )
 
 type OIDCPrompt string
@@ -153,10 +152,10 @@ type UsedCodeEntry struct {
 }
 
 type OIDCService struct {
-	log     *logger.Logger
-	config  *model.Config
-	runtime *model.RuntimeConfig
-	queries repository.Store
+	log          *logger.Logger
+	config       *model.Config
+	runtime      *model.RuntimeConfig
+	storeFactory *StoreFactory
 
 	clients    map[string]model.OIDCClientConfig
 	privateKey *rsa.PrivateKey
@@ -177,11 +176,11 @@ type OIDCService struct {
 type OIDCServiceInput struct {
 	dig.In
 
-	Log     *logger.Logger
-	Config  *model.Config
-	Runtime *model.RuntimeConfig
-	Queries repository.Store
-	Ding    *ding.Ding
+	Log          *logger.Logger
+	Config       *model.Config
+	Runtime      *model.RuntimeConfig
+	StoreFactory *StoreFactory
+	Ding         *ding.Ding
 }
 
 func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
@@ -334,10 +333,10 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 
 	// Initialize the service
 	service := &OIDCService{
-		log:     i.Log,
-		config:  i.Config,
-		runtime: i.Runtime,
-		queries: i.Queries,
+		log:          i.Log,
+		config:       i.Config,
+		runtime:      i.Runtime,
+		storeFactory: i.StoreFactory,
 
 		clients:    clients,
 		privateKey: privateKey,
@@ -440,9 +439,12 @@ func (service *OIDCService) filterScopes(scopes []string) []string {
 	})
 }
 
-func (service *OIDCService) CreateCode(req AuthorizeRequest, userContext model.UserContext) string {
-	code := utils.GenerateString(32)
-	sub := service.CreateSub(userContext, req.ClientID)
+func (service *OIDCService) CreateCode(req AuthorizeRequest, userContext model.UserContext) (string, error) {
+	sub, err := service.CreateSub(userContext, req.ClientID)
+	if err != nil {
+		return "", err
+	}
+	code := utils.GenerateSecureString(32)
 
 	userinfo := service.userinfoFromContext(userContext)
 	userinfo.Subject = sub
@@ -469,7 +471,7 @@ func (service *OIDCService) CreateCode(req AuthorizeRequest, userContext model.U
 	// Store the code in the cache
 	service.caches.code.Set(entry.CodeHash, entry, 1*time.Minute)
 
-	return code
+	return code, nil
 }
 
 func (service *OIDCService) userinfoFromContext(userContext model.UserContext) Userinfo {
@@ -643,8 +645,8 @@ func (service *OIDCService) GenerateAccessToken(params GenerateAccessTokenParams
 		return nil, err
 	}
 
-	accessToken := utils.GenerateString(32)
-	refreshToken := utils.GenerateString(32)
+	accessToken := utils.GenerateSecureString(32)
+	refreshToken := utils.GenerateSecureString(32)
 
 	tokenExpiresAt := time.Now().Add(time.Duration(service.config.Auth.SessionExpiry) * time.Second).Unix()
 
@@ -668,7 +670,13 @@ func (service *OIDCService) GenerateAccessToken(params GenerateAccessTokenParams
 		return nil, err
 	}
 
-	_, err = service.queries.CreateOIDCSession(params.Ctx, repository.CreateOIDCSessionParams{
+	store, err := service.storeFactory.ProvideStore()
+
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = store.CreateOIDCSession(params.Ctx, repository.CreateOIDCSessionParams{
 		Sub:                   params.CodeEntry.Userinfo.Subject,
 		AccessTokenHash:       service.Hash(accessToken),
 		RefreshTokenHash:      service.Hash(refreshToken),
@@ -688,7 +696,13 @@ func (service *OIDCService) GenerateAccessToken(params GenerateAccessTokenParams
 }
 
 func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken string, clientId string) (*TokenResponse, error) {
-	entry, err := service.queries.GetOIDCSessionByRefreshTokenHash(ctx, service.Hash(refreshToken))
+	store, err := service.storeFactory.ProvideStore()
+
+	if err != nil {
+		return nil, err
+	}
+
+	entry, err := store.GetOIDCSessionByRefreshTokenHash(ctx, service.Hash(refreshToken))
 
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -728,8 +742,8 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		return nil, err
 	}
 
-	accessToken := utils.GenerateString(32)
-	newRefreshToken := utils.GenerateString(32)
+	accessToken := utils.GenerateSecureString(32)
+	newRefreshToken := utils.GenerateSecureString(32)
 
 	tokenExpiresAt := time.Now().Add(time.Duration(service.config.Auth.SessionExpiry) * time.Second).Unix()
 	refreshTokenExpiresAt := time.Now().Add(time.Duration(service.config.Auth.SessionExpiry*2) * time.Second).Unix()
@@ -743,7 +757,7 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		Scope:        strings.ReplaceAll(entry.Scope, ",", " "),
 	}
 
-	_, err = service.queries.UpdateOIDCSession(ctx, repository.UpdateOIDCSessionParams{
+	_, err = store.UpdateOIDCSession(ctx, repository.UpdateOIDCSessionParams{
 		Sub:                   entry.Sub,
 		AccessTokenHash:       service.Hash(accessToken),
 		RefreshTokenHash:      service.Hash(newRefreshToken),
@@ -762,8 +776,14 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 	return &tokenResponse, nil
 }
 
-func (service *OIDCService) GetSessionByToken(ctx context.Context, tokenHash string) (*repository.OidcSession, error) {
-	entry, err := service.queries.GetOIDCSessionByAccessTokenHash(ctx, tokenHash)
+func (service *OIDCService) GetSessionByToken(ctx context.Context, tokenHash string) (*repository.OIDCSession, error) {
+	store, err := service.storeFactory.ProvideStore()
+
+	if err != nil {
+		return nil, err
+	}
+
+	entry, err := store.GetOIDCSessionByAccessTokenHash(ctx, tokenHash)
 
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -777,9 +797,9 @@ func (service *OIDCService) GetSessionByToken(ctx context.Context, tokenHash str
 		// since there is no way for the client to access anything anymore
 		if entry.RefreshTokenExpiresAt < time.Now().Unix() {
 			// Deletes by sub
-			err := service.queries.DeleteOIDCSessionBySub(ctx, entry.Sub)
+			err = store.DeleteOIDCSessionBySub(ctx, entry.Sub)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("failed to delete session: %w", err)
 			}
 			return nil, ErrTokenExpired
 		}
@@ -846,7 +866,11 @@ func (service *OIDCService) Hash(token string) string {
 }
 
 func (service *OIDCService) DeleteOldSession(ctx context.Context, sub string) error {
-	err := service.queries.DeleteOIDCSessionBySub(ctx, sub)
+	store, err := service.storeFactory.ProvideStore()
+	if err != nil {
+		return err
+	}
+	err = store.DeleteOIDCSessionBySub(ctx, sub)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return err
 	}
@@ -865,8 +889,15 @@ func (service *OIDCService) cleanupRoutine(ctx context.Context) {
 
 			currentTime := time.Now().Unix()
 
+			store, err := service.storeFactory.ProvideStore()
+
+			if err != nil {
+				service.log.App.Warn().Err(err).Msg("Failed to get OIDC store")
+				return
+			}
+
 			// Limitation of sqlc, meaning we need to specify a timestamp for both token and refresh token expiry
-			err := service.queries.DeleteExpiredOIDCSessions(ctx, repository.DeleteExpiredOIDCSessionsParams{
+			err = store.DeleteExpiredOIDCSessions(ctx, repository.DeleteExpiredOIDCSessionsParams{
 				TokenExpiresAt:        currentTime,
 				RefreshTokenExpiresAt: currentTime,
 			})
@@ -917,19 +948,32 @@ func (service *OIDCService) hashAndEncodePKCE(codeVerifier string) string {
 	return base64.RawURLEncoding.EncodeToString(hasher.Sum(nil))
 }
 
-// WARNING: Since Tinyauth is stateless, we cannot have a sub that never changes.
-// We will just create a uuid out of the username and client name which remains stable,
-// but if username or client name changes then sub changes too.
-func (service *OIDCService) CreateSub(userContext model.UserContext, clientId string) string {
-	sub := fmt.Sprintf("%q:%q:%q", userContext.GetProviderID(), userContext.GetUsername(), clientId)
-
-	// The old sub created by the username and client ID is insecure
-	// because it allows subs from different providers to be the same
+// Non-legacy subjects are deterministic per provider identity and client, without database state.
+func (service *OIDCService) CreateSub(userContext model.UserContext, clientId string) (string, error) {
+	if userContext.IsBasicAuth() {
+		return "", ErrOIDCBasicAuth
+	}
 	if service.config.OIDC.LegacySubEnabled {
-		sub = fmt.Sprintf("%s:%s", userContext.GetUsername(), clientId)
+		// Preserve the original username-based subject until the next breaking release.
+		return utils.GenerateUUID(fmt.Sprintf("%s:%s", userContext.GetUsername(), clientId)), nil
 	}
 
-	return utils.GenerateUUID(sub)
+	if userContext.Provider == model.ProviderLocal {
+		if _, err := userContext.GetAuthUsername(); err != nil {
+			return "", err
+		}
+	}
+	providerUserID := userContext.GetProviderUserID()
+	if providerUserID == "" {
+		return "", errors.New("missing provider user ID")
+	}
+	providerID := userContext.GetProviderID()
+	if providerID == "" {
+		return "", errors.New("missing provider ID")
+	}
+
+	identity := fmt.Sprintf("%q:%q:%q:%q", providerUserID, providerID, userContext.Provider.String(), clientId)
+	return utils.GenerateUUID(identity), nil
 }
 
 func (service *OIDCService) IsCodeUsed(codeHash string) (string, bool) {
@@ -950,11 +994,15 @@ func (service *OIDCService) MarkCodeAsUsed(codeHash string, sub string) {
 }
 
 func (service *OIDCService) DeleteSessionBySub(ctx context.Context, sub string) error {
-	return service.queries.DeleteOIDCSessionBySub(ctx, sub)
+	store, err := service.storeFactory.ProvideStore()
+	if err != nil {
+		return err
+	}
+	return store.DeleteOIDCSessionBySub(ctx, sub)
 }
 
 func (service *OIDCService) CreateAuthorizeRequestTicket(req AuthorizeRequest) string {
-	ticket := utils.GenerateString(32)
+	ticket := utils.GenerateSecureString(32)
 
 	service.caches.authorize.Set(ticket, req, 10*time.Minute)
 
@@ -1054,11 +1102,46 @@ func (service *OIDCService) GetPrompt(prompt string) []OIDCPrompt {
 	return parsedPromps
 }
 
-func (service *OIDCService) getOIDCConsentUnsafe(ctx context.Context, username, clientId string) (*repository.OidcConsent, error) {
-	entry, err := service.queries.GetOIDCConsentByUsernameAndClientID(ctx, repository.GetOIDCConsentByUsernameAndClientIDParams{
-		Username: username,
-		ClientID: clientId,
+func (service *OIDCService) consentParams(ctx context.Context, userContext model.UserContext, clientID string) (repository.GetOIDCConsentByIdentityAndClientIDParams, error) {
+	if userContext.IsBasicAuth() {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, ErrOIDCBasicAuth
+	}
+	if _, err := userContext.GetAuthUsername(); err != nil {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, err
+	}
+	if userContext.GetProviderUserID() == "" {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, errors.New("missing provider user ID")
+	}
+	provider := userContext.GetProviderID()
+	if provider == "" {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, errors.New("missing provider ID")
+	}
+	store, err := service.storeFactory.ProvideStore()
+	if err != nil {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, err
+	}
+	identity, err := store.GetIdentityByProviderIDs(ctx, repository.GetIdentityByProviderIDsParams{
+		ProviderType:   userContext.Provider.String(),
+		Provider:       provider,
+		ProviderUserID: userContext.GetProviderUserID(),
 	})
+	if err != nil {
+		return repository.GetOIDCConsentByIdentityAndClientIDParams{}, fmt.Errorf("failed to get consent identity: %w", err)
+	}
+	return repository.GetOIDCConsentByIdentityAndClientIDParams{
+		IdentityUUID: identity.UUID,
+		ClientID:     clientID,
+	}, nil
+}
+
+func (service *OIDCService) getOIDCConsentUnsafe(ctx context.Context, params repository.GetOIDCConsentByIdentityAndClientIDParams) (*repository.OIDCConsent, error) {
+	store, err := service.storeFactory.ProvideStore()
+
+	if err != nil {
+		return nil, err
+	}
+
+	entry, err := store.GetOIDCConsentByIdentityAndClientID(ctx, params)
 
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -1070,20 +1153,28 @@ func (service *OIDCService) getOIDCConsentUnsafe(ctx context.Context, username, 
 	return &entry, nil
 }
 
-func (service *OIDCService) GetOIDCConsent(ctx context.Context, username, clientId string) (*repository.OidcConsent, error) {
+func (service *OIDCService) GetOIDCConsent(ctx context.Context, userContext model.UserContext, clientId string) (*repository.OIDCConsent, error) {
+	params, err := service.consentParams(ctx, userContext, clientId)
+	if err != nil {
+		return nil, err
+	}
 	service.mus.consent.RLock()
 	defer service.mus.consent.RUnlock()
-	return service.getOIDCConsentUnsafe(ctx, username, clientId)
+	return service.getOIDCConsentUnsafe(ctx, params)
 }
 
-func (service *OIDCService) UpsertOIDCConsent(ctx context.Context, username, scope, clientId string) (repository.OidcConsent, error) {
+func (service *OIDCService) UpsertOIDCConsent(ctx context.Context, userContext model.UserContext, scope, clientId string) (repository.OIDCConsent, error) {
+	params, err := service.consentParams(ctx, userContext, clientId)
+	if err != nil {
+		return repository.OIDCConsent{}, err
+	}
 	service.mus.consent.Lock()
 	defer service.mus.consent.Unlock()
 
-	existing, err := service.getOIDCConsentUnsafe(ctx, username, clientId)
+	existing, err := service.getOIDCConsentUnsafe(ctx, params)
 
 	if err != nil {
-		return repository.OidcConsent{}, err
+		return repository.OIDCConsent{}, err
 	}
 
 	merged := scope
@@ -1093,24 +1184,36 @@ func (service *OIDCService) UpsertOIDCConsent(ctx context.Context, username, sco
 	}
 
 	entry := repository.UpsertOIDCConsentParams{
-		Username:  username,
-		Scope:     merged,
-		ClientID:  clientId,
-		CreatedAt: time.Now().Unix(),
+		IdentityUUID: params.IdentityUUID,
+		Scope:        merged,
+		ClientID:     clientId,
+		CreatedAt:    time.Now().Unix(),
 	}
 
-	consent, err := service.queries.UpsertOIDCConsent(ctx, entry)
+	store, err := service.storeFactory.ProvideStore()
+
+	if err != nil {
+		return repository.OIDCConsent{}, err
+	}
+
+	consent, err := store.UpsertOIDCConsent(ctx, entry)
 
 	if err != nil {
 		service.log.App.Error().Err(err).Msg("Failed to upsert OIDC consent")
-		return repository.OidcConsent{}, err
+		return repository.OIDCConsent{}, err
 	}
 
 	return consent, nil
 }
 
 func (service *OIDCService) reconcileOIDCConsents(ctx context.Context) error {
-	consents, err := service.queries.ListOIDCConsents(ctx)
+	store, err := service.storeFactory.ProvideStore()
+
+	if err != nil {
+		return err
+	}
+
+	consents, err := store.ListOIDCConsents(ctx)
 
 	if err != nil {
 		return fmt.Errorf("failed to list oidc consents: %w", err)
@@ -1131,7 +1234,7 @@ func (service *OIDCService) reconcileOIDCConsents(ctx context.Context) error {
 
 		service.log.App.Info().Str("clientId", consent.ClientID).Msg("Removed OIDC client no longer in configuration, deleting its consents")
 
-		if err := service.queries.DeleteOIDCConsentByClientID(ctx, consent.ClientID); err != nil {
+		if err := store.DeleteOIDCConsentByClientID(ctx, consent.ClientID); err != nil {
 			service.log.App.Warn().Err(err).Str("clientId", consent.ClientID).Msg("Failed to delete OIDC consents for removed client")
 		}
 	}

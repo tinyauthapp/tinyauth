@@ -186,6 +186,13 @@ func (controller *ProxyController) proxyHandler(c *gin.Context) {
 	aclsCtx.UserContext = userContext
 
 	if userContext.Authenticated {
+		username, err := userContext.GetAuthUsername()
+		if err != nil {
+			controller.log.App.Error().Err(err).Msg("Invalid user identity for proxy authentication")
+			controller.handleError(c, proxyCtx)
+			return
+		}
+
 		if !controller.policyEngine.Evaluate(service.RuleUserAllowed, aclsCtx) {
 			controller.log.App.Warn().Str("user", userContext.GetUsername()).Str("resource", strings.Split(proxyCtx.Host, ".")[0]).Msg("User is not allowed to access resource")
 
@@ -265,7 +272,7 @@ func (controller *ProxyController) proxyHandler(c *gin.Context) {
 			}
 		}
 
-		c.Header("Remote-User", utils.SanitizeHeader(userContext.GetUsername()))
+		c.Header("Remote-User", utils.SanitizeHeader(username))
 		c.Header("Remote-Name", utils.SanitizeHeader(userContext.GetName()))
 		c.Header("Remote-Email", utils.SanitizeHeader(userContext.GetEmail()))
 
@@ -275,7 +282,7 @@ func (controller *ProxyController) proxyHandler(c *gin.Context) {
 
 		if userContext.IsOAuth() {
 			c.Header("Remote-Groups", utils.SanitizeHeader(strings.Join(userContext.OAuth.Groups, ",")))
-			c.Header("Remote-Sub", utils.SanitizeHeader(userContext.OAuth.Sub))
+			c.Header("Remote-Sub", utils.SanitizeHeader(userContext.OAuth.ProviderUserID))
 		}
 
 		controller.setHeaders(c, acls)

@@ -212,6 +212,18 @@ func (controller *OIDCController) authorize(c *gin.Context) {
 		}
 	}
 
+	if err == nil && userContext.IsBasicAuth() {
+		controller.authorizeError(c, authorizeErrorParams{
+			err:           service.ErrOIDCBasicAuth,
+			reason:        "Invalid request",
+			reasonPublic:  "The user is authenticated with basic auth",
+			callback:      req.RedirectURI,
+			callbackError: "invalid_request",
+			state:         req.State,
+		})
+		return
+	}
+
 	if (err != nil || !userContext.Authenticated) && slices.Contains(prompts, service.OIDCPromptNone) {
 		controller.authorizeError(c, authorizeErrorParams{
 			err:           errors.New("user not logged in"),
@@ -298,7 +310,7 @@ func (controller *OIDCController) skipConsent(c *gin.Context) {
 		}
 	}
 
-	if err != nil || !userContext.Authenticated {
+	if err != nil || !userContext.Authenticated || userContext.IsBasicAuth() {
 		c.JSON(401, SimpleResponse{
 			Status:  401,
 			Message: "User not logged in",
@@ -346,7 +358,7 @@ func (controller *OIDCController) skipConsent(c *gin.Context) {
 		return
 	}
 
-	consent, err := controller.oidc.GetOIDCConsent(c, userContext.GetUsername(), authorizeReq.ClientID)
+	consent, err := controller.oidc.GetOIDCConsent(c, *userContext, authorizeReq.ClientID)
 
 	if err != nil || consent == nil {
 		if err != nil {
@@ -394,7 +406,7 @@ func (controller *OIDCController) authorizeComplete(c *gin.Context) {
 		}
 	}
 
-	if err != nil || !userContext.Authenticated {
+	if err != nil || !userContext.Authenticated || userContext.IsBasicAuth() {
 		controller.authorizeError(c, authorizeErrorParams{
 			err:          errors.New("err user not logged in"),
 			reason:       "User not logged in",
@@ -447,7 +459,16 @@ func (controller *OIDCController) authorizeComplete(c *gin.Context) {
 	}
 
 	// Create the sub to find and delete old sessions
-	sub := controller.oidc.CreateSub(*userContext, authorizeReq.ClientID)
+	sub, err := controller.oidc.CreateSub(*userContext, authorizeReq.ClientID)
+	if err != nil {
+		controller.authorizeError(c, authorizeErrorParams{
+			err:          err,
+			reason:       "Invalid user identity",
+			reasonPublic: "The user identity is invalid",
+			json:         true,
+		})
+		return
+	}
 
 	// Before storing the code, delete old session
 	err = controller.oidc.DeleteOldSession(c, sub)
@@ -465,7 +486,16 @@ func (controller *OIDCController) authorizeComplete(c *gin.Context) {
 	}
 
 	// Create the authorization code
-	code := controller.oidc.CreateCode(*authorizeReq, *userContext)
+	code, err := controller.oidc.CreateCode(*authorizeReq, *userContext)
+	if err != nil {
+		controller.authorizeError(c, authorizeErrorParams{
+			err:          err,
+			reason:       "Invalid user identity",
+			reasonPublic: "The user identity is invalid",
+			json:         true,
+		})
+		return
+	}
 
 	cu, err := url.Parse(authorizeReq.RedirectURI)
 
@@ -480,7 +510,7 @@ func (controller *OIDCController) authorizeComplete(c *gin.Context) {
 	}
 
 	// Store the consent granted by the user for this client
-	if _, err := controller.oidc.UpsertOIDCConsent(c, userContext.GetUsername(), authorizeReq.Scope, client.ClientID); err != nil {
+	if _, err := controller.oidc.UpsertOIDCConsent(c, *userContext, authorizeReq.Scope, client.ClientID); err != nil {
 		controller.log.App.Warn().Err(err).Msg("Failed to store OIDC consent")
 	}
 

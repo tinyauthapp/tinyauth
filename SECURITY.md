@@ -6,17 +6,15 @@ It is recommended to use the [latest](https://github.com/tinyauthapp/tinyauth/re
 
 ## Reporting a Vulnerability
 
-Please **do not** report security vulnerabilities through public GitHub issues, discussions, or pull requests as I won't be able to patch them in time and they may get exploited by malicious actors.
+Please **do not** report security vulnerabilities through public GitHub issues, discussions, or pull requests as I won't be able to patch them in time, and they may get exploited by malicious actors.
 
 Instead, report them privately using [GitHub's Private Vulnerability Reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability) via the **Security** tab of this repository.
 
-Or send us an email at <security@tinyauth.app>.
+Or email us at <security@tinyauth.app>.
 
-### A note on AI-assisted reports
-
-If AI tooling (LLMs, automated scanners, agentic assistants, etc.) helped you discover, analyze, or write up this issue, please disclose that in your report. This is not a judgement, AI-assisted findings are welcome. Disclosing AI use up front helps maintainers understand how much additional verification may be necessary.
-
-However, security reports generated entirely by AI with little or no human analysis or verification, such as directly copied LLM-generated descriptions, will be **closed**.
+If an LLM was involved in any way in the discovery and/or disclosure of a vulnerability,
+please make sure to read the [AI Policy](./AI_POLICY.md) **before** creating an advisory.
+Reports that do not follow the guidelines outlined in our policy will be **closed**.
 
 When submitting a report, please use the structure below so it can be triaged quickly.
 
