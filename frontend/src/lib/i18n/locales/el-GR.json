@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Αποσυνδεδεμένος",
   "logoutSuccessSubtitle": "Έχετε αποσυνδεθεί",
   "logoutTitle": "Αποσύνδεση",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Αυτή τη στιγμή είστε συνδεδεμένοι ως <code>{{username}}</code>. Κάντε κλικ στο παρακάτω κουμπί για να αποσυνδεθείτε.",
   "logoutOauthSubtitle": "Αυτή τη στιγμή είστε συνδεδεμένοι ως <code>{{username}}</code> χρησιμοποιώντας την υπηρεσία παροχής {{provider}} OAuth. Κάντε κλικ στο παρακάτω κουμπί για να αποσυνδεθείτε.",
   "notFoundTitle": "Η σελίδα δε βρέθηκε",
