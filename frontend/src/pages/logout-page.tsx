@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/card";
 import { useUserContext } from "@/context/user-context";
 import { useMutation } from "@tanstack/react-query";
-import axios from "axios";
 import { useEffect, useRef } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Navigate } from "react-router";
@@ -20,9 +19,11 @@ import {
   searchParamsFromObject,
   useScreenParams,
 } from "@/lib/hooks/screen-params";
+import { useApi } from "@/lib/hooks/api";
 
 export const LogoutPage = () => {
   const { auth, oauth, tailscale } = useUserContext();
+  const api = useApi();
   const { t } = useTranslation();
   const { search } = useLocation();
 
@@ -38,7 +39,7 @@ export const LogoutPage = () => {
   })();
 
   const logoutMutation = useMutation({
-    mutationFn: () => axios.post("/api/user/logout"),
+    mutationFn: () => api.post("user/logout"),
     mutationKey: ["logout"],
     onSuccess: () => {
       toast.success(t("logoutSuccessTitle"), {

@@ -9,6 +9,7 @@ import (
 
 var (
 	ErrUserContextNotFound = errors.New("user context not found")
+	ErrCSRFContextNotFound = errors.New("csrf context not found")
 )
 
 type ProviderType int
@@ -59,6 +60,10 @@ type UserContext struct {
 	OAuth         *OAuthContext
 	LDAP          *LDAPContext
 	Tailscale     *TailscaleContext
+}
+
+type CSRFContext struct {
+	Secret string
 }
 
 type BaseContext struct {
@@ -311,4 +316,21 @@ func (c *UserContext) TailscaleNodeName() string {
 		return c.Tailscale.NodeName
 	}
 	return ""
+}
+
+func (c *CSRFContext) NewFromGin(ginctx *gin.Context) (*CSRFContext, error) {
+	csrfContextValue, exists := ginctx.Get("csrf")
+
+	if !exists {
+		return nil, ErrCSRFContextNotFound
+	}
+
+	csrfContext, ok := csrfContextValue.(*CSRFContext)
+
+	if !ok || csrfContext == nil {
+		return nil, errors.New("invalid csrf context type")
+	}
+
+	*c = *csrfContext
+	return c, nil
 }
