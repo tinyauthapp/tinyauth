@@ -3,7 +3,7 @@ import axios from "axios";
 import { useMemo } from "react";
 
 export const useApi = () => {
-  const { app: { csrf }, invalidate } = useAppContext();
+  const { app: { csrf }, refresh } = useAppContext();
 
   return useMemo(() => {
     const api = axios.create({
@@ -17,7 +17,7 @@ export const useApi = () => {
         throw error;
       }
 
-      const context = await invalidate();
+      const context = await refresh();
       if (!error.config || !context || context.app.csrf === csrf) {
         throw error;
       }
@@ -28,5 +28,5 @@ export const useApi = () => {
     });
 
     return api;
-  }, [csrf, invalidate]);
+  }, [csrf, refresh]);
 };
