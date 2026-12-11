@@ -1296,6 +1296,47 @@ func TestOIDCController(t *testing.T) {
 				assert.Equal(t, "testuser@example.com", res.Email)
 			},
 		},
+		{
+			description: "End session checks the ID token subject against the authenticated user",
+			middlewares: []gin.HandlerFunc{authedUser},
+			run: func(t *testing.T, router *gin.Engine, _ *httptest.ResponseRecorder) {
+				client := cfg.OIDC.Clients["trusted-test"]
+				issuer := oidcService.GetIssuer()
+				for _, tc := range []struct{ username, wantLocation string }{
+					{"otheruser", issuer + "/error?error=" + url.QueryEscape("This ID token is for a different user-account")},
+					{"testuser", issuer + "/logout?logout_reason=oidc"},
+				} {
+					t.Run(tc.username, func(t *testing.T) {
+						user := model.UserContext{
+							Authenticated: true,
+							Provider:      model.ProviderLocal,
+							Local: &model.LocalContext{
+								ProviderUserID: "local:" + tc.username,
+								Username:       tc.username,
+							},
+						}
+						code, err := oidcService.CreateCode(service.AuthorizeRequest{Scope: "openid", ClientID: client.ClientID}, user)
+						require.NoError(t, err)
+						entry, ok := oidcService.GetCodeEntry(oidcService.Hash(code), client.ClientID)
+						require.True(t, ok)
+						tokens, err := oidcService.GenerateAccessToken(service.GenerateAccessTokenParams{
+							Ctx:       t.Context(),
+							Client:    &client,
+							CodeEntry: entry,
+						})
+						require.NoError(t, err)
+
+						q := url.Values{"id_token_hint": {tokens.IDToken}, "client_id": {client.ClientID}}
+						req := httptest.NewRequest(http.MethodGet, "/api/oidc/end-session?"+q.Encode(), nil)
+						recorder := httptest.NewRecorder()
+						router.ServeHTTP(recorder, req)
+
+						require.Equal(t, http.StatusFound, recorder.Code)
+						assert.Equal(t, tc.wantLocation, recorder.Header().Get("Location"))
+					})
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {

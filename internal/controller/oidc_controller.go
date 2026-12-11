@@ -817,6 +817,14 @@ func (controller *OIDCController) endSession(c *gin.Context) {
 		return
 	}
 
+	ctx, err := new(model.UserContext).NewFromGin(c)
+
+	if err != nil && !errors.Is(err, model.ErrUserContextNotFound) {
+		controller.log.App.Error().Err(err).Msg("Failed to create user context")
+		controller.humanError(c, "Failed to create user context")
+		return
+	}
+
 	var idToken *service.IDTokenClaims
 
 	if req.IDTokenHint != "" {
@@ -853,6 +861,23 @@ func (controller *OIDCController) endSession(c *gin.Context) {
 			// We are only dealing with Tinyauth ID tokens which we know contain only one value
 			clientId = aud[0]
 		}
+
+		if ctx != nil {
+			sub, err := controller.oidc.CreateSub(*ctx, clientId)
+
+			if err != nil {
+				controller.log.App.Warn().Err(err).Msg("Failed to create sub")
+				controller.humanError(c, "Failed to create sub")
+				return
+			}
+
+			if subtle.ConstantTimeCompare([]byte(idToken.Subject), []byte(sub)) != 1 {
+				controller.log.App.Warn().Msg("ID token does not match user-context")
+				controller.humanError(c, "This ID token is for a different user-account")
+				return
+			}
+		}
+
 	}
 
 	var client *model.OIDCClientConfig
@@ -905,8 +930,6 @@ func (controller *OIDCController) endSession(c *gin.Context) {
 				return
 			}
 		}
-
-		ctx, err := new(model.UserContext).NewFromGin(c)
 
 		if err == nil {
 			controller.log.AuditLogout(ctx.GetUsername(), ctx.GetProviderID(), c.ClientIP())
