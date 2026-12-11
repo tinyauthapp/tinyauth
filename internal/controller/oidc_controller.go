@@ -931,7 +931,7 @@ func (controller *OIDCController) endSession(c *gin.Context) {
 			}
 		}
 
-		if err == nil {
+		if ctx != nil {
 			controller.log.AuditLogout(ctx.GetUsername(), ctx.GetProviderID(), c.ClientIP())
 		} else {
 			controller.log.App.Warn().Err(err).Msg("Failed to get user context during logout, logging audit with unknown user")
