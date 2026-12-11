@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Wylogowano",
   "logoutSuccessSubtitle": "Zostałeś wylogowany",
   "logoutTitle": "Wyloguj się",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Jesteś obecnie zalogowany jako <code>{{username}}</code>. Kliknij poniższy przycisk, aby się wylogować.",
   "logoutOauthSubtitle": "Obecnie jesteś zalogowany jako <code>{{username}}</code> przy użyciu dostawcy {{provider}} OAuth. Kliknij poniższy przycisk, aby się wylogować.",
   "notFoundTitle": "Nie znaleziono strony",
