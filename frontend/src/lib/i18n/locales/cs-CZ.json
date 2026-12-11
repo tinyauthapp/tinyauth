@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Odhlášen",
   "logoutSuccessSubtitle": "Byl jste odhlášen",
   "logoutTitle": "Odhlásit",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Jste přihlášen jako <code>{{username}}</code>. Pro odhlášení klikněte na tlačítko níže.",
   "logoutOauthSubtitle": "Jste přihlášen jako <code>{{username}}</code> pomocí {{provider}} poskytovatele OAuth. Pro odhlášení klikněte na tlačítko níže.",
   "notFoundTitle": "Stránka nenalezena",
