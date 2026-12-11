@@ -257,7 +257,7 @@ func (controller *UserController) logoutHandler(c *gin.Context) {
 
 	context, err := new(model.UserContext).NewFromGin(c)
 
-	if err == nil {
+	if err == nil && context.Authenticated {
 		controller.log.AuditLogout(context.GetUsername(), context.GetProviderID(), c.ClientIP())
 	} else {
 		controller.log.App.Warn().Err(err).Msg("Failed to get user context during logout, logging audit with unknown user")
