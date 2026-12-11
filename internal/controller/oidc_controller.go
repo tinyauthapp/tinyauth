@@ -37,7 +37,7 @@ type OIDCController struct {
 	log     *logger.Logger
 	oidc    *service.OIDCService
 	runtime *model.RuntimeConfig
-	auth    *service.AuthService
+	session *service.SessionsService
 }
 
 type AuthorizeCallback struct {
@@ -100,20 +100,20 @@ type AuthorizeCompleteRequest struct {
 type OIDCControllerInput struct {
 	dig.In
 
-	Log           *logger.Logger
-	OIDCService   *service.OIDCService
-	RuntimeConfig *model.RuntimeConfig
-	AuthService   *service.AuthService
-	RouterGroup   *gin.RouterGroup `name:"apiRouterGroup"`
-	MainRouter    *gin.RouterGroup `name:"mainRouterGroup"`
+	Log             *logger.Logger
+	OIDCService     *service.OIDCService
+	RuntimeConfig   *model.RuntimeConfig
+	SessionsService *service.SessionsService
+	RouterGroup     *gin.RouterGroup `name:"apiRouterGroup"`
+	MainRouter      *gin.RouterGroup `name:"mainRouterGroup"`
 }
 
 func NewOIDCController(i OIDCControllerInput) *OIDCController {
 	controller := &OIDCController{
 		log:     i.Log,
 		oidc:    i.OIDCService,
+		session: i.SessionsService,
 		runtime: i.RuntimeConfig,
-		auth:    i.AuthService,
 	}
 
 	i.MainRouter.POST("/authorize", controller.authorize)
@@ -900,15 +900,13 @@ func (controller *OIDCController) endSession(c *gin.Context) {
 		uuid, err := c.Cookie(controller.runtime.SessionCookieName)
 
 		if err == nil {
-			cookie, err := controller.auth.DeleteSession(c, uuid)
+			err = controller.session.Delete(c, uuid)
 
 			if err != nil {
 				controller.log.App.Error().Err(err).Msg("Failed to delete session")
 				controller.humanError(c, "Failed to end session")
 				return
 			}
-
-			http.SetCookie(c.Writer, cookie)
 		}
 
 		ctx, err := new(model.UserContext).NewFromGin(c)

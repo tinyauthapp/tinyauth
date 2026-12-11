@@ -1459,7 +1459,7 @@ func TestOIDCController_LinkedLocalIdentity(t *testing.T) {
 
 			entry, ok := oidc.GetCodeEntry(oidc.Hash(code), "some-client-id")
 			require.True(t, ok)
-			assert.Equal(t, "9608f7b6-a01a-545b-bf97-3ebd86a20feb", entry.Userinfo.Sub)
+			assert.Equal(t, "9608f7b6-a01a-545b-bf97-3ebd86a20feb", entry.Userinfo.Subject)
 			assert.Equal(t, "admin", entry.Userinfo.PreferredUsername)
 
 			consent, err := oidc.GetOIDCConsent(t.Context(), user, "some-client-id")
