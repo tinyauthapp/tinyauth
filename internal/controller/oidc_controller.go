@@ -878,6 +878,13 @@ func (controller *OIDCController) endSession(c *gin.Context) {
 			}
 		}
 
+		err = controller.oidc.DeleteSessionBySub(c, idToken.Subject)
+
+		if err != nil {
+			controller.log.App.Warn().Err(err).Msg("Failed to delete session")
+			controller.humanError(c, "Failed to delete session")
+			return
+		}
 	}
 
 	var client *model.OIDCClientConfig

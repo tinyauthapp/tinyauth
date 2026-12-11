@@ -1297,14 +1297,44 @@ func TestOIDCController(t *testing.T) {
 			},
 		},
 		{
-			description: "End session checks the ID token subject against the authenticated user",
+			description: "End session revokes access and refresh tokens only for the authenticated subject",
 			middlewares: []gin.HandlerFunc{authedUser},
 			run: func(t *testing.T, router *gin.Engine, _ *httptest.ResponseRecorder) {
 				client := cfg.OIDC.Clients["trusted-test"]
 				issuer := oidcService.GetIssuer()
-				for _, tc := range []struct{ username, wantLocation string }{
-					{"otheruser", issuer + "/error?error=" + url.QueryEscape("This ID token is for a different user-account")},
-					{"testuser", issuer + "/logout?logout_reason=oidc"},
+				userinfo := func(accessToken string) int {
+					req := httptest.NewRequest(http.MethodGet, "/api/oidc/userinfo", nil)
+					req.Header.Set("Authorization", "Bearer "+accessToken)
+					rec := httptest.NewRecorder()
+					serveControllerRequest(router, rec, req)
+					return rec.Code
+				}
+				refresh := func(refreshToken string) *httptest.ResponseRecorder {
+					form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}
+					req := httptest.NewRequest(http.MethodPost, "/api/oidc/token", strings.NewReader(form.Encode()))
+					req.SetBasicAuth(client.ClientID, client.ClientSecret)
+					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+					rec := httptest.NewRecorder()
+					serveControllerRequest(router, rec, req)
+					return rec
+				}
+
+				for _, tc := range []struct {
+					username, wantLocation                string
+					wantUserinfoStatus, wantRefreshStatus int
+				}{
+					{
+						username:           "otheruser",
+						wantLocation:       issuer + "/error?error=" + url.QueryEscape("This ID token is for a different user-account"),
+						wantUserinfoStatus: http.StatusOK,
+						wantRefreshStatus:  http.StatusOK,
+					},
+					{
+						username:           "testuser",
+						wantLocation:       issuer + "/logout?logout_reason=oidc",
+						wantUserinfoStatus: http.StatusUnauthorized,
+						wantRefreshStatus:  http.StatusBadRequest,
+					},
 				} {
 					t.Run(tc.username, func(t *testing.T) {
 						user := model.UserContext{
@@ -1326,13 +1356,24 @@ func TestOIDCController(t *testing.T) {
 						})
 						require.NoError(t, err)
 
-						q := url.Values{"id_token_hint": {tokens.IDToken}, "client_id": {client.ClientID}}
+						// Refresh rotates both tokens; use the current pair to test revocation.
+						res := refresh(tokens.RefreshToken)
+						require.Equal(t, http.StatusOK, res.Code)
+						var current service.TokenResponse
+						require.NoError(t, json.Unmarshal(res.Body.Bytes(), &current))
+						require.NotEmpty(t, current.RefreshToken)
+						require.Equal(t, http.StatusOK, userinfo(current.AccessToken))
+
+						require.NotEmpty(t, current.IDToken)
+						q := url.Values{"id_token_hint": {current.IDToken}, "client_id": {client.ClientID}}
 						req := httptest.NewRequest(http.MethodGet, "/api/oidc/end-session?"+q.Encode(), nil)
 						recorder := httptest.NewRecorder()
-						router.ServeHTTP(recorder, req)
+						serveControllerRequest(router, recorder, req)
 
 						require.Equal(t, http.StatusFound, recorder.Code)
 						assert.Equal(t, tc.wantLocation, recorder.Header().Get("Location"))
+						assert.Equal(t, tc.wantUserinfoStatus, userinfo(current.AccessToken))
+						assert.Equal(t, tc.wantRefreshStatus, refresh(current.RefreshToken).Code)
 					})
 				}
 			},
