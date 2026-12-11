@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Déconnecté",
   "logoutSuccessSubtitle": "Vous avez été déconnecté",
   "logoutTitle": "Déconnexion",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Vous êtes actuellement connecté en tant que <code>{{username}}</code>. Cliquez sur le bouton ci-dessous pour vous déconnecter.",
   "logoutOauthSubtitle": "Vous êtes actuellement connecté en tant que <code>{{username}}</code> via le fournisseur OAuth {{provider}}. Cliquez sur le bouton ci-dessous pour vous déconnecter.",
   "notFoundTitle": "Page introuvable",
