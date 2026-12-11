@@ -982,7 +982,7 @@ func TestOIDCController(t *testing.T) {
 					ClientID:              "some-client-id",
 					TokenExpiresAt:        expiry,
 					RefreshTokenExpiresAt: expiry,
-					UserinfoJson:          `{"sub":"refresh-sub"}`,
+					UserinfoJson:          `{"sub":"refresh-sub","name":"Test User","email":"testuser@example.com"}`,
 				})
 				require.NoError(t, err)
 
@@ -1003,6 +1003,10 @@ func TestOIDCController(t *testing.T) {
 				assert.NotEmpty(t, res.AccessToken)
 				assert.NotEmpty(t, res.RefreshToken)
 				assert.NotEqual(t, "valid-refresh-token", res.RefreshToken)
+
+				session, err := store.GetOIDCSessionByAccessTokenHash(ctx, oidcService.Hash(res.AccessToken))
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"sub":"refresh-sub","name":"Test User"}`, session.UserinfoJson)
 			},
 		},
 		{
@@ -1189,16 +1193,44 @@ func TestOIDCController(t *testing.T) {
 			},
 		},
 		{
-			description: "Userinfo returns the user info for a valid bearer token",
+			description: "Userinfo omits legacy profile and email claims for an openid-only session",
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				expiry := time.Now().Add(time.Hour).Unix()
+				token := "openid-only-token"
+				_, err := store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
+					Sub:                   "openid-only-sub",
+					AccessTokenHash:       oidcService.Hash(token),
+					RefreshTokenHash:      "openid-only-refresh-hash",
+					Scope:                 "openid",
+					ClientID:              "some-client-id",
+					TokenExpiresAt:        expiry,
+					RefreshTokenExpiresAt: expiry,
+					UserinfoJson:          `{"sub":"openid-only-sub","name":"Test User","email":"testuser@example.com"}`,
+				})
+				require.NoError(t, err)
+
+				req := httptest.NewRequest(http.MethodGet, "/api/oidc/userinfo", nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				router.ServeHTTP(recorder, req)
+
+				require.Equal(t, http.StatusOK, recorder.Code)
+				assert.JSONEq(t, `{"sub":"openid-only-sub"}`, recorder.Body.String())
+			},
+		},
+		{
+			description: "Userinfo returns only granted claims from a legacy session",
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				expiry := time.Now().Add(time.Hour).Unix()
 				token := "valid-userinfo-token"
 
-				userinfo, err := json.Marshal(service.UserinfoResponse{
-					Sub:               "userinfo-sub",
-					Name:              "Test User",
-					PreferredUsername: "testuser",
-					Email:             "testuser@example.com",
+				userinfo, err := json.Marshal(service.Userinfo{
+					Subject: "userinfo-sub",
+					UserinfoClaims: service.UserinfoClaims{
+						Name:              "Test User",
+						PreferredUsername: "testuser",
+						Email:             "testuser@example.com",
+						EmailVerified:     true,
+					},
 				})
 				require.NoError(t, err)
 
@@ -1206,7 +1238,7 @@ func TestOIDCController(t *testing.T) {
 					Sub:                   "userinfo-sub",
 					AccessTokenHash:       oidcService.Hash(token),
 					RefreshTokenHash:      "valid-userinfo-refresh-hash",
-					Scope:                 "openid profile email",
+					Scope:                 "openid profile",
 					ClientID:              "some-client-id",
 					TokenExpiresAt:        expiry,
 					RefreshTokenExpiresAt: expiry,
@@ -1220,12 +1252,7 @@ func TestOIDCController(t *testing.T) {
 
 				assert.Equal(t, http.StatusOK, recorder.Code)
 
-				var res service.UserinfoResponse
-				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
-				assert.Equal(t, "userinfo-sub", res.Sub)
-				assert.Equal(t, "Test User", res.Name)
-				assert.Equal(t, "testuser@example.com", res.Email)
-				assert.True(t, res.EmailVerified)
+				assert.JSONEq(t, `{"sub":"userinfo-sub","name":"Test User","preferred_username":"testuser"}`, recorder.Body.String())
 			},
 		},
 		{
@@ -1234,9 +1261,11 @@ func TestOIDCController(t *testing.T) {
 				expiry := time.Now().Add(time.Hour).Unix()
 				token := "valid-userinfo-post-token"
 
-				userinfo, err := json.Marshal(service.UserinfoResponse{
-					Sub:   "userinfo-post-sub",
-					Email: "testuser@example.com",
+				userinfo, err := json.Marshal(service.Userinfo{
+					Subject: "userinfo-post-sub",
+					UserinfoClaims: service.UserinfoClaims{
+						Email: "testuser@example.com",
+					},
 				})
 				require.NoError(t, err)
 
@@ -1261,27 +1290,68 @@ func TestOIDCController(t *testing.T) {
 
 				assert.Equal(t, http.StatusOK, recorder.Code)
 
-				var res service.UserinfoResponse
+				var res service.Userinfo
 				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
-				assert.Equal(t, "userinfo-post-sub", res.Sub)
+				assert.Equal(t, "userinfo-post-sub", res.Subject)
 				assert.Equal(t, "testuser@example.com", res.Email)
+			},
+		},
+		{
+			description: "End session checks the ID token subject against the authenticated user",
+			middlewares: []gin.HandlerFunc{authedUser},
+			run: func(t *testing.T, router *gin.Engine, _ *httptest.ResponseRecorder) {
+				client := cfg.OIDC.Clients["trusted-test"]
+				issuer := oidcService.GetIssuer()
+				for _, tc := range []struct{ username, wantLocation string }{
+					{"otheruser", issuer + "/error?error=" + url.QueryEscape("This ID token is for a different user-account")},
+					{"testuser", issuer + "/logout?logout_reason=oidc"},
+				} {
+					t.Run(tc.username, func(t *testing.T) {
+						user := model.UserContext{
+							Authenticated: true,
+							Provider:      model.ProviderLocal,
+							Local: &model.LocalContext{
+								ProviderUserID: "local:" + tc.username,
+								Username:       tc.username,
+							},
+						}
+						code, err := oidcService.CreateCode(service.AuthorizeRequest{Scope: "openid", ClientID: client.ClientID}, user)
+						require.NoError(t, err)
+						entry, ok := oidcService.GetCodeEntry(oidcService.Hash(code), client.ClientID)
+						require.True(t, ok)
+						tokens, err := oidcService.GenerateAccessToken(service.GenerateAccessTokenParams{
+							Ctx:       t.Context(),
+							Client:    &client,
+							CodeEntry: entry,
+						})
+						require.NoError(t, err)
+
+						q := url.Values{"id_token_hint": {tokens.IDToken}, "client_id": {client.ClientID}}
+						req := httptest.NewRequest(http.MethodGet, "/api/oidc/end-session?"+q.Encode(), nil)
+						recorder := httptest.NewRecorder()
+						router.ServeHTTP(recorder, req)
+
+						require.Equal(t, http.StatusFound, recorder.Code)
+						assert.Equal(t, tc.wantLocation, recorder.Header().Get("Location"))
+					})
+				}
 			},
 		},
 	}
 
-	for _, test := range tests {
-		t.Run(test.description, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.description, func(t *testing.T) {
 			router := gin.Default()
 			gin.SetMode(gin.TestMode)
 
-			for _, middleware := range test.middlewares {
+			for _, middleware := range tt.middlewares {
 				router.Use(middleware)
 			}
 
 			group := router.Group("/api")
 
 			svc := oidcService
-			if test.oidcDisabled {
+			if tt.oidcDisabled {
 				svc = nil
 			}
 
@@ -1295,7 +1365,7 @@ func TestOIDCController(t *testing.T) {
 
 			recorder := httptest.NewRecorder()
 
-			test.run(t, router, recorder)
+			tt.run(t, router, recorder)
 		})
 	}
 
@@ -1454,7 +1524,7 @@ func TestOIDCController_LinkedLocalIdentity(t *testing.T) {
 
 			entry, ok := oidc.GetCodeEntry(oidc.Hash(code), "some-client-id")
 			require.True(t, ok)
-			assert.Equal(t, "9608f7b6-a01a-545b-bf97-3ebd86a20feb", entry.Userinfo.Sub)
+			assert.Equal(t, "9608f7b6-a01a-545b-bf97-3ebd86a20feb", entry.Userinfo.Subject)
 			assert.Equal(t, "admin", entry.Userinfo.PreferredUsername)
 
 			consent, err := oidc.GetOIDCConsent(t.Context(), user, "some-client-id")

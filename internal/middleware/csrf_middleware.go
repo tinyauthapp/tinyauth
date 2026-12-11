@@ -28,6 +28,8 @@ var (
 		"POST /api/oidc/token",
 		"GET /api/oidc/userinfo",
 		"POST /api/oidc/userinfo",
+		"GET /api/oidc/end-session",
+		"POST /api/oidc/end-session",
 	}
 )
 

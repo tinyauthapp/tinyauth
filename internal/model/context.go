@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -55,7 +56,7 @@ type UserContext struct {
 	Authenticated bool
 	BasicAuth     bool // This request was authenticated using HTTP Basic credentials.
 	Provider      ProviderType
-	AuthTime      int64
+	AuthTime      time.Time
 	Local         *LocalContext
 	OAuth         *OAuthContext
 	LDAP          *LDAPContext
@@ -147,53 +148,45 @@ func (c *UserContext) NewFromGin(ginctx *gin.Context) (*UserContext, error) {
 func (c *UserContext) NewFromSession(session SessionGetResult, identity IdentityResult) (*UserContext, error) {
 	*c = UserContext{
 		Authenticated: !session.SessionContext.Local.TOTPPending,
-		AuthTime:      session.Session.CreatedAt,
+		AuthTime:      time.Unix(session.Session.CreatedAt, 0).UTC(),
 	}
 
 	switch identity.ProviderType {
 	case ProviderLocal:
 		c.Provider = ProviderLocal
 		c.Local = &LocalContext{
-			BaseContext: BaseContext{
-				ProviderUserID: identity.ProviderUserID,
-				Username:       identity.Username,
-				Name:           identity.Name,
-				Email:          identity.Email,
-			},
-			TOTPPending: session.SessionContext.Local.TOTPPending,
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
+			TOTPPending:    session.SessionContext.Local.TOTPPending,
 		}
 	case ProviderLDAP:
 		c.Provider = ProviderLDAP
 		c.LDAP = &LDAPContext{
-			BaseContext: BaseContext{
-				ProviderUserID: identity.ProviderUserID,
-				Username:       identity.Username,
-				Name:           identity.Name,
-				Email:          identity.Email,
-			},
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
 			Groups:         identity.IdentityContext.LDAP.Groups,
 			LookupUsername: identity.IdentityContext.LDAP.Username,
 		}
 	case ProviderTailscale:
 		c.Provider = ProviderTailscale
 		c.Tailscale = &TailscaleContext{
-			BaseContext: BaseContext{
-				ProviderUserID: identity.ProviderUserID,
-				Username:       identity.Username,
-				Name:           identity.Name,
-				Email:          identity.Email,
-			},
-			NodeName: identity.IdentityContext.Tailscale.NodeName,
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
+			NodeName:       identity.IdentityContext.Tailscale.NodeName,
 		}
 	case ProviderOAuth:
 		c.Provider = ProviderOAuth
 		c.OAuth = &OAuthContext{
-			BaseContext: BaseContext{
-				ProviderUserID: identity.ProviderUserID,
-				Username:       identity.Username,
-				Name:           identity.Name,
-				Email:          identity.Email,
-			},
+			ProviderUserID: identity.ProviderUserID,
+			Username:       identity.Username,
+			Name:           identity.Name,
+			Email:          identity.Email,
 			Groups: func() []string {
 				if identity.IdentityContext.OAuth.Groups == "" {
 					return nil
