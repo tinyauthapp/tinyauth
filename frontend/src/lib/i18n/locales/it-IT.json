@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Disconnessione effettuata",
   "logoutSuccessSubtitle": "Sei stato disconnesso",
   "logoutTitle": "Disconnessione",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Hai effettuato l'accesso come <code>{{username}}</code>. Clicca sul pulsante qui sotto per disconnetterti.",
   "logoutOauthSubtitle": "Hai effettuato l'accesso come <code>{{username}}</code> attraverso il provider OAuth {{provider}}. Clicca sul pulsante qui sotto per uscire.",
   "notFoundTitle": "Pagina non trovata",
