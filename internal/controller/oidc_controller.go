@@ -3,7 +3,6 @@ package controller
 import (
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -789,9 +788,7 @@ func (controller *OIDCController) userinfo(c *gin.Context) {
 		return
 	}
 
-	var userinfo service.Userinfo
-
-	err = json.Unmarshal([]byte(entry.UserinfoJson), &userinfo)
+	userinfo, err := controller.oidc.SessionUserinfo(entry)
 
 	if err != nil {
 		controller.log.App.Error().Err(err).Msg("Failed to get user info")
@@ -932,7 +929,13 @@ func (controller *OIDCController) endSession(c *gin.Context) {
 }
 
 func (controller *OIDCController) humanError(c *gin.Context, reason string) {
-	c.Redirect(http.StatusFound, fmt.Sprintf("%s/error?error=%s", controller.oidc.GetIssuer(), url.QueryEscape(reason)))
+	base := controller.runtime.AppURL
+
+	if controller.oidc != nil {
+		base = controller.oidc.GetIssuer()
+	}
+
+	c.Redirect(http.StatusFound, fmt.Sprintf("%s/error?error=%s", base, url.QueryEscape(reason)))
 }
 
 func (controller *OIDCController) authorizeError(c *gin.Context, params authorizeErrorParams) {

@@ -982,7 +982,7 @@ func TestOIDCController(t *testing.T) {
 					ClientID:              "some-client-id",
 					TokenExpiresAt:        expiry,
 					RefreshTokenExpiresAt: expiry,
-					UserinfoJson:          `{"sub":"refresh-sub"}`,
+					UserinfoJson:          `{"sub":"refresh-sub","name":"Test User","email":"testuser@example.com"}`,
 				})
 				require.NoError(t, err)
 
@@ -1003,6 +1003,10 @@ func TestOIDCController(t *testing.T) {
 				assert.NotEmpty(t, res.AccessToken)
 				assert.NotEmpty(t, res.RefreshToken)
 				assert.NotEqual(t, "valid-refresh-token", res.RefreshToken)
+
+				session, err := store.GetOIDCSessionByAccessTokenHash(ctx, oidcService.Hash(res.AccessToken))
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"sub":"refresh-sub","name":"Test User"}`, session.UserinfoJson)
 			},
 		},
 		{
@@ -1189,7 +1193,32 @@ func TestOIDCController(t *testing.T) {
 			},
 		},
 		{
-			description: "Userinfo returns the user info for a valid bearer token",
+			description: "Userinfo omits legacy profile and email claims for an openid-only session",
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				expiry := time.Now().Add(time.Hour).Unix()
+				token := "openid-only-token"
+				_, err := store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
+					Sub:                   "openid-only-sub",
+					AccessTokenHash:       oidcService.Hash(token),
+					RefreshTokenHash:      "openid-only-refresh-hash",
+					Scope:                 "openid",
+					ClientID:              "some-client-id",
+					TokenExpiresAt:        expiry,
+					RefreshTokenExpiresAt: expiry,
+					UserinfoJson:          `{"sub":"openid-only-sub","name":"Test User","email":"testuser@example.com"}`,
+				})
+				require.NoError(t, err)
+
+				req := httptest.NewRequest(http.MethodGet, "/api/oidc/userinfo", nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				router.ServeHTTP(recorder, req)
+
+				require.Equal(t, http.StatusOK, recorder.Code)
+				assert.JSONEq(t, `{"sub":"openid-only-sub"}`, recorder.Body.String())
+			},
+		},
+		{
+			description: "Userinfo returns only granted claims from a legacy session",
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				expiry := time.Now().Add(time.Hour).Unix()
 				token := "valid-userinfo-token"
@@ -1209,7 +1238,7 @@ func TestOIDCController(t *testing.T) {
 					Sub:                   "userinfo-sub",
 					AccessTokenHash:       oidcService.Hash(token),
 					RefreshTokenHash:      "valid-userinfo-refresh-hash",
-					Scope:                 "openid profile email",
+					Scope:                 "openid profile",
 					ClientID:              "some-client-id",
 					TokenExpiresAt:        expiry,
 					RefreshTokenExpiresAt: expiry,
@@ -1223,12 +1252,7 @@ func TestOIDCController(t *testing.T) {
 
 				assert.Equal(t, http.StatusOK, recorder.Code)
 
-				var res service.Userinfo
-				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
-				assert.Equal(t, "userinfo-sub", res.Subject)
-				assert.Equal(t, "Test User", res.Name)
-				assert.Equal(t, "testuser@example.com", res.Email)
-				assert.True(t, res.EmailVerified)
+				assert.JSONEq(t, `{"sub":"userinfo-sub","name":"Test User","preferred_username":"testuser"}`, recorder.Body.String())
 			},
 		},
 		{

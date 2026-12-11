@@ -633,12 +633,13 @@ type GenerateAccessTokenParams struct {
 }
 
 func (service *OIDCService) GenerateAccessToken(params GenerateAccessTokenParams) (*TokenResponse, error) {
+	userinfo := service.compileScopedUserinfo(params.CodeEntry.Userinfo, params.CodeEntry.Scope)
 	idToken, err := service.generateIDToken(generateIDTokenParmas{
 		client:   params.Client,
 		authTime: &params.CodeEntry.AuthTime,
 		nonce:    params.CodeEntry.Nonce,
 		sub:      params.CodeEntry.Userinfo.Subject,
-		userinfo: service.compileScopedUserinfo(params.CodeEntry.Userinfo, params.CodeEntry.Scope).ToClaims(),
+		userinfo: userinfo.ToClaims(),
 	})
 
 	if err != nil {
@@ -662,9 +663,7 @@ func (service *OIDCService) GenerateAccessToken(params GenerateAccessTokenParams
 		Scope:        strings.ReplaceAll(params.CodeEntry.Scope, ",", " "),
 	}
 
-	var userInfoJson []byte
-
-	userInfoJson, err = json.Marshal(service.compileScopedUserinfo(params.CodeEntry.Userinfo, params.CodeEntry.Scope))
+	userInfoJson, err := json.Marshal(userinfo)
 
 	if err != nil {
 		return nil, err
@@ -720,12 +719,9 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		return nil, ErrInvalidClient
 	}
 
-	var userinfo Userinfo
-
-	err = json.Unmarshal([]byte(entry.UserinfoJson), &userinfo)
-
+	userinfo, err := service.SessionUserinfo(&entry)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal userinfo: %w", err)
+		return nil, err
 	}
 
 	// TODO: store auth time in the database so we can include it in the new ID token, for now we omit it
@@ -735,7 +731,7 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		},
 		nonce:    entry.Nonce,
 		sub:      entry.Sub,
-		userinfo: service.compileScopedUserinfo(userinfo, entry.Scope).ToClaims(),
+		userinfo: userinfo.ToClaims(),
 	})
 
 	if err != nil {
@@ -757,6 +753,11 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		Scope:        strings.ReplaceAll(entry.Scope, ",", " "),
 	}
 
+	userInfoJson, err := json.Marshal(userinfo)
+	if err != nil {
+		return nil, err
+	}
+
 	_, err = store.UpdateOIDCSession(ctx, repository.UpdateOIDCSessionParams{
 		Sub:                   entry.Sub,
 		AccessTokenHash:       service.Hash(accessToken),
@@ -766,7 +767,7 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		TokenExpiresAt:        tokenExpiresAt,
 		RefreshTokenExpiresAt: refreshTokenExpiresAt,
 		Nonce:                 entry.Nonce,
-		UserinfoJson:          entry.UserinfoJson,
+		UserinfoJson:          string(userInfoJson),
 	})
 
 	if err != nil {
@@ -807,6 +808,16 @@ func (service *OIDCService) GetSessionByToken(ctx context.Context, tokenHash str
 	}
 
 	return &entry, nil
+}
+
+// SessionUserinfo applies the granted scope because older sessions stored unfiltered claims.
+func (service *OIDCService) SessionUserinfo(entry *repository.OIDCSession) (Userinfo, error) {
+	var userinfo Userinfo
+	if err := json.Unmarshal([]byte(entry.UserinfoJson), &userinfo); err != nil {
+		return Userinfo{}, fmt.Errorf("failed to unmarshal userinfo: %w", err)
+	}
+
+	return service.compileScopedUserinfo(userinfo, entry.Scope), nil
 }
 
 func (service *OIDCService) compileScopedUserinfo(user Userinfo, scope string) Userinfo {
