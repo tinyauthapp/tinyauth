@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Kirjauduttu ulos",
   "logoutSuccessSubtitle": "Sinut on kirjattu ulos",
   "logoutTitle": "Kirjaudu ulos",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Olet kirjautuneena sisään tunnuksella <code>{{username}}</code>. Kirjaudu ulos alla olevasta painikkeesta.",
   "logoutOauthSubtitle": "Olet kirjautuneena sisään tunnuksella <code>{{username}}</code> OAuth palvelun {{provider}} kautta. Kirjaudu ulos alla olevasta painikkeesta.",
   "notFoundTitle": "Sivua ei löydy",
