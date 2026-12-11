@@ -476,12 +476,10 @@ func (service *OIDCService) CreateCode(req AuthorizeRequest, userContext model.U
 
 func (service *OIDCService) userinfoFromContext(userContext model.UserContext) Userinfo {
 	userinfo := Userinfo{
-		UserinfoClaims: UserinfoClaims{
-			Name:              userContext.GetName(),
-			Email:             userContext.GetEmail(),
-			PreferredUsername: userContext.GetUsername(),
-		},
-		UpdatedAt: userContext.AuthTime.Unix(),
+		Name:              userContext.GetName(),
+		Email:             userContext.GetEmail(),
+		PreferredUsername: userContext.GetUsername(),
+		UpdatedAt:         time.Now().Unix(),
 	}
 
 	if userContext.IsLocal() {
@@ -1034,20 +1032,31 @@ func (service *OIDCService) DeleteAuthorizeRequestTicket(ticket string) {
 	service.caches.authorize.Delete(ticket)
 }
 
+type logoutHintClaims struct{ *IDTokenClaims }
+
+// Logout hints may be expired. Hide exp only from the validator, keeping its decoded value.
+func (logoutHintClaims) GetExpirationTime() (*jwt.NumericDate, error) {
+	return nil, nil
+}
+
 func (service *OIDCService) DecodeIDToken(tokenStr string, withExpiration bool) (*IDTokenClaims, error) {
 	var claims IDTokenClaims
+	var parserClaims jwt.Claims = &claims
 
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods([]string{"RS256"}),
+		jwt.WithIssuer(service.issuer),
 	}
 
 	if withExpiration {
 		opts = append(opts, jwt.WithExpirationRequired())
+	} else {
+		parserClaims = &logoutHintClaims{&claims}
 	}
 
 	parser := jwt.NewParser(opts...)
 
-	token, err := parser.ParseWithClaims(tokenStr, &claims, func(token *jwt.Token) (any, error) {
+	token, err := parser.ParseWithClaims(tokenStr, parserClaims, func(token *jwt.Token) (any, error) {
 		return service.publicKey, nil
 	})
 

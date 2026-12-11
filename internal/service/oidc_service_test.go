@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/steveiliop56/ding"
@@ -13,6 +16,46 @@ import (
 	"github.com/tinyauthapp/tinyauth/internal/model"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
 )
+
+func TestOIDCService_DecodeIDToken(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	const issuer = "https://tinyauth.example.com"
+	svc := &OIDCService{issuer: issuer, publicKey: &key.PublicKey}
+	past := jwt.NewNumericDate(time.Now().Add(-time.Hour))
+	future := jwt.NewNumericDate(time.Now().Add(time.Hour))
+
+	cases := []struct {
+		name           string
+		withExpiration bool
+		issuer         string
+		exp, nbf       *jwt.NumericDate
+		wantErr        error
+	}{
+		{"expired logout hint", false, issuer, past, nil, nil},
+		{"expired hint with wrong issuer", false, "https://other.example.com", past, nil, jwt.ErrTokenInvalidIssuer},
+		{"expired hint with future not-before", false, issuer, past, future, jwt.ErrTokenNotValidYet},
+		{"valid token", true, issuer, future, nil, nil},
+		{"expired token", true, issuer, past, nil, jwt.ErrTokenExpired},
+		{"missing expiration", true, issuer, nil, nil, jwt.ErrTokenRequiredClaimMissing},
+		{"missing issuer", true, "", future, nil, jwt.ErrTokenRequiredClaimMissing},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := jwt.RegisteredClaims{Issuer: tc.issuer, ExpiresAt: tc.exp, NotBefore: tc.nbf}
+			token, err := jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(key)
+			require.NoError(t, err)
+
+			got, err := svc.DecodeIDToken(token, tc.withExpiration)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, claims, got.RegisteredClaims)
+		})
+	}
+}
 
 func newTestUser() Userinfo {
 	return Userinfo{
