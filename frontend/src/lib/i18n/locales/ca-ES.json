@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Sessió tancada",
   "logoutSuccessSubtitle": "S'ha tancat la sessió",
   "logoutTitle": "Tanca la sessió",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Heu iniciat sessió com a <code>{{username}}</code>. Cliqueu el botó de sota per a tancar la sessió.",
   "logoutOauthSubtitle": "Heu iniciat la sessió actualment com a <code>{{username}}</code> fent servir {{provider}} com a proveïdor OAuth. Cliqueu el botó de sota per a tancar la sessió.",
   "notFoundTitle": "Pàgina no trobada",
