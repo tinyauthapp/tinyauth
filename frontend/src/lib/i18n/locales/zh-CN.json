@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "已登出",
   "logoutSuccessSubtitle": "您已登出",
   "logoutTitle": "登出",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "您当前登录用户为<code>{{username}}</code>。点击下方按钮注销。",
   "logoutOauthSubtitle": "您当前以<code>{{username}}</code>登录，使用的是{{provider}} OAuth 提供商。点击下方按钮注销。",
   "notFoundTitle": "无法找到页面",

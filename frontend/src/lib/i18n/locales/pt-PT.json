@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Sessão terminada",
   "logoutSuccessSubtitle": "Terminaste a sessão com sucesso",
   "logoutTitle": "Terminar sessão",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Estás com sessão iniciada como <code>{{username}}</code>. Clica no botão abaixo para terminar sessão.",
   "logoutOauthSubtitle": "Estás com sessão iniciada como <code>{{username}}</code> através do fornecedor OAuth {{provider}}. Clica no botão abaixo para terminar sessão.",
   "notFoundTitle": "Página não encontrada",
