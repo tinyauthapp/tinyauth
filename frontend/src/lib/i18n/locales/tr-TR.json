@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Çıkış yapıldı",
   "logoutSuccessSubtitle": "Çıkış yaptınız",
   "logoutTitle": "Çıkış yap",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "<code>{{username}}</code> olarak giriş yapmış durumdasınız. Çıkış yapmak için aşağıdaki düğmeye tıklayın.",
   "logoutOauthSubtitle": "Şu anda {{provider}} OAuth sağlayıcısını kullanarak <code>{{username}}</code> olarak oturum açmış durumdasınız. Oturumunuzu kapatmak için aşağıdaki düğmeye tıklayın.",
   "notFoundTitle": "Sayfa bulunamadı",

@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Abgemeldet",
   "logoutSuccessSubtitle": "Sie wurden abgemeldet",
   "logoutTitle": "Abmelden",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Sie sind derzeit als <code>{{username}}</code> angemeldet. Klicken Sie auf den Button unten, um sich abzumelden.",
   "logoutOauthSubtitle": "Sie sind derzeit als <code>{{username}}</code> über den OAuth-Anbieter {{provider}} angemeldet. Klicken Sie auf den Button unten, um sich abzumelden.",
   "notFoundTitle": "Seite nicht gefunden",

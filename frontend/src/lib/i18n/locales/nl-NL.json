@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Afgemeld",
   "logoutSuccessSubtitle": "Je bent afgemeld",
   "logoutTitle": "Afmelden",
+  "logoutOidcTitle": "Uitloggen bevestigen",
+  "logoutOidcSubtitle": "We konden niet verifiëren waar je na het uitloggen naartoe moet worden doorgestuurd. Weet je zeker dat je wilt uitloggen?",
   "logoutUsernameSubtitle": "Je bent momenteel ingelogd als <code>{{username}}</code>. Klik op de onderstaande knop om uit te loggen.",
   "logoutOauthSubtitle": "Je bent momenteel ingelogd als <code>{{username}}</code> met behulp van de {{provider}} OAuth provider. Klik op de onderstaande knop om uit te loggen.",
   "notFoundTitle": "Pagina niet gevonden",
