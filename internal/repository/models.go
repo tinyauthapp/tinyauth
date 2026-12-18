@@ -120,12 +120,8 @@ type CreateOIDCSessionParams struct {
 type UpdateOIDCSessionParams struct {
 	AccessTokenHash       string
 	RefreshTokenHash      string
-	Scope                 string
-	ClientID              string
 	TokenExpiresAt        int64
 	RefreshTokenExpiresAt int64
-	Nonce                 string
-	UserinfoJson          string
 	Sub                   string
 }
 

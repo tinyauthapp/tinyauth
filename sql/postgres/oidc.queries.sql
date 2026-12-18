@@ -38,13 +38,9 @@ WHERE "token_expires_at" < $1 AND "refresh_token_expires_at" < $2;
 UPDATE "oidc_sessions" SET
     "access_token_hash" = $1,
     "refresh_token_hash" = $2,
-    "scope" = $3,
-    "client_id" = $4,
-    "token_expires_at" = $5,
-    "refresh_token_expires_at" = $6,
-    "nonce" = $7,
-    "userinfo_json" = $8
-WHERE "sub" = $9
+    "token_expires_at" = $3,
+    "refresh_token_expires_at" = $4
+WHERE "sub" = $5
 RETURNING *;
 
 -- name: UpsertOIDCConsent :one
