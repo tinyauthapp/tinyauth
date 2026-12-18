@@ -38,12 +38,8 @@ WHERE "token_expires_at" < ? AND "refresh_token_expires_at" < ?;
 UPDATE "oidc_sessions" SET
     "access_token_hash" = ?,
     "refresh_token_hash" = ?,
-    "scope" = ?,
-    "client_id" = ?,
     "token_expires_at" = ?,
-    "refresh_token_expires_at" = ?,
-    "nonce" = ?,
-    "userinfo_json" = ?
+    "refresh_token_expires_at" = ?
 WHERE "sub" = ?
 RETURNING *;
 
