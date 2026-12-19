@@ -109,6 +109,28 @@ func (app *BootstrapApp) Setup() error {
 		return errors.New("session max lifetime cannot be less than session expiry")
 	}
 
+	// validate the static IP ACL entries so a typo is a startup error
+	// instead of an entry that silently does nothing at request time
+	ipLists := map[string][]string{
+		"auth.ip.allow":  app.config.Auth.IP.Allow,
+		"auth.ip.block":  app.config.Auth.IP.Block,
+		"auth.ip.bypass": app.config.Auth.IP.Bypass,
+	}
+
+	for name, appConfig := range app.config.Apps {
+		ipLists[fmt.Sprintf("apps.%s.ip.allow", name)] = appConfig.IP.Allow
+		ipLists[fmt.Sprintf("apps.%s.ip.block", name)] = appConfig.IP.Block
+		ipLists[fmt.Sprintf("apps.%s.ip.bypass", name)] = appConfig.IP.Bypass
+	}
+
+	for list, entries := range ipLists {
+		for _, entry := range entries {
+			if err := utils.ValidateIPFilter(entry); err != nil {
+				return fmt.Errorf("invalid IP filter %q in %s list: %w", entry, list, err)
+			}
+		}
+	}
+
 	// parse users
 	users, err := utils.GetUsers(app.config.Auth.Users, app.config.Auth.UsersFile, app.config.Auth.UserAttributes)
 
