@@ -44,7 +44,7 @@ UPDATE "oidc_sessions" SET
     "refresh_token_expires_at" = $6,
     "nonce" = $7,
     "userinfo_json" = $8
-WHERE "sub" = $9
+WHERE "sub" = $9 AND "refresh_token_hash" = sqlc.arg('expected_refresh_token_hash')
 RETURNING *;
 
 -- name: UpsertOIDCConsent :one
