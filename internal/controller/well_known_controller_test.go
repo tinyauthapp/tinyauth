@@ -45,25 +45,32 @@ func TestWellKnownController(t *testing.T) {
 				require.NoError(t, err)
 
 				expected := OpenIDConnectConfiguration{
-					Issuer:                                 runtime.AppURL,
-					AuthorizationEndpoint:                  fmt.Sprintf("%s/authorize", runtime.AppURL),
-					TokenEndpoint:                          fmt.Sprintf("%s/api/oidc/token", runtime.AppURL),
-					UserinfoEndpoint:                       fmt.Sprintf("%s/api/oidc/userinfo", runtime.AppURL),
-					EndSessionEndpoint:                     fmt.Sprintf("%s/api/oidc/end-session", runtime.AppURL),
-					JwksUri:                                fmt.Sprintf("%s/.well-known/jwks.json", runtime.AppURL),
-					ScopesSupported:                        service.SupportedScopes,
-					ResponseTypesSupported:                 service.SupportedResponseTypes,
-					GrantTypesSupported:                    service.SupportedGrantTypes,
-					SubjectTypesSupported:                  []string{"pairwise"},
-					IDTokenSigningAlgValuesSupported:       []string{"RS256"},
-					TokenEndpointAuthMethodsSupported:      []string{"client_secret_basic", "client_secret_post"},
-					ClaimsSupported:                        []string{"sub", "updated_at", "name", "preferred_username", "email", "email_verified", "groups", "phone_number", "phone_number_verified", "address", "given_name", "family_name", "middle_name", "nickname", "profile", "picture", "website", "gender", "birthdate", "zoneinfo", "locale"},
-					ServiceDocumentation:                   "https://tinyauth.app/docs/guides/oidc",
-					RequestObjectSigningAlgValuesSupported: []string{"none"},
-					RequestParameterSupported:              true,
+					Issuer:                                   runtime.AppURL,
+					AuthorizationEndpoint:                    fmt.Sprintf("%s/authorize", runtime.AppURL),
+					TokenEndpoint:                            fmt.Sprintf("%s/api/oidc/token", runtime.AppURL),
+					UserinfoEndpoint:                         fmt.Sprintf("%s/api/oidc/userinfo", runtime.AppURL),
+					EndSessionEndpoint:                       fmt.Sprintf("%s/api/oidc/end-session", runtime.AppURL),
+					JwksUri:                                  fmt.Sprintf("%s/.well-known/jwks.json", runtime.AppURL),
+					ScopesSupported:                          service.SupportedScopes,
+					ResponseTypesSupported:                   service.SupportedResponseTypes,
+					GrantTypesSupported:                      service.SupportedGrantTypes,
+					SubjectTypesSupported:                    []string{"pairwise"},
+					IDTokenSigningAlgValuesSupported:         []string{"RS256"},
+					UserinfoSignedResponseAlgValuesSupported: []string{"none"},
+					TokenEndpointAuthMethodsSupported:        []string{"client_secret_basic", "client_secret_post"},
+					ClaimsSupported:                          []string{"sub", "updated_at", "name", "preferred_username", "email", "email_verified", "groups", "phone_number", "phone_number_verified", "address", "given_name", "family_name", "middle_name", "nickname", "profile", "picture", "website", "gender", "birthdate", "zoneinfo", "locale"},
+					ServiceDocumentation:                     "https://tinyauth.app/docs/guides/oidc",
+					RequestObjectSigningAlgValuesSupported:   []string{"none"},
+					RequestParameterSupported:                true,
 				}
 
 				assert.Equal(t, expected, res)
+
+				decodedBody := make(map[string]any)
+				err = json.Unmarshal(recorder.Body.Bytes(), &decodedBody)
+				require.NoError(t, err)
+
+				assert.Equal(t, []any{"none"}, decodedBody["userinfo_signed_response_alg_values_supported"])
 			},
 		},
 		{
