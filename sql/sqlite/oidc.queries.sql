@@ -1,46 +1,47 @@
--- name: GetOIDCSessionBySub :one
+-- name: GetOIDCSessionBySID :one
 SELECT * FROM "oidc_sessions"
-WHERE "sub" = ?;
+WHERE "session_id" = ?;
 
--- name: GetOIDCSessionByAccessTokenHash :one
+-- name: GetOIDCSessionByAccessToken :one
 SELECT * FROM "oidc_sessions"
 WHERE "access_token_hash" = ?;
 
--- name: GetOIDCSessionByRefreshTokenHash :one
+-- name: GetOIDCSessionByRefreshToken :one
 SELECT * FROM "oidc_sessions"
 WHERE "refresh_token_hash" = ?;
 
 -- name: CreateOIDCSession :one
 INSERT INTO "oidc_sessions" (
-    "sub",
+    "session_id",
+    "subject",
     "access_token_hash",
     "refresh_token_hash",
+    "access_token_expires_at",
+    "refresh_token_expires_at",
     "scope",
     "client_id",
-    "token_expires_at",
-    "refresh_token_expires_at",
     "nonce",
     "userinfo_json"
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 RETURNING *;
 
--- name: DeleteOIDCSessionBySub :exec
+-- name: DeleteOIDCSessionBySID :exec
 DELETE FROM "oidc_sessions"
-WHERE "sub" = ?;
+WHERE "session_id" = ?;
 
 -- name: DeleteExpiredOIDCSessions :exec
 DELETE FROM "oidc_sessions"
-WHERE "token_expires_at" < ? AND "refresh_token_expires_at" < ?;
+WHERE "access_token_expires_at" < ? AND "refresh_token_expires_at" < ?;
 
 -- name: UpdateOIDCSession :one
 UPDATE "oidc_sessions" SET
     "access_token_hash" = ?,
     "refresh_token_hash" = ?,
-    "token_expires_at" = ?,
+    "access_token_expires_at" = ?,
     "refresh_token_expires_at" = ?
-WHERE "sub" = ?
+WHERE "session_id" = ?
 RETURNING *;
 
 -- name: UpsertOIDCConsent :one

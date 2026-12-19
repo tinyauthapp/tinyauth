@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -73,17 +74,16 @@ func (m *CSRFMiddleware) Middleware() gin.HandlerFunc {
 				secret = cookie.Value
 			}
 
-			c.Set("csrf", &model.CSRFContext{
+			c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), "csrfContext", &model.CSRFContext{
 				Secret: secret,
-			})
-
+			}))
 			c.Next()
 			return
 		}
 
-		c.Set("csrf", &model.CSRFContext{
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), "csrfContext", &model.CSRFContext{
 			Secret: secret,
-		})
+		}))
 
 		if err != nil || secret == "" || m.csrf.Verify(c) != nil {
 			c.Header("Cache-Control", "no-store")

@@ -60,9 +60,13 @@ func (s *CSRFService) Verify(c *gin.Context) error {
 		return err
 	}
 
-	header := c.GetHeader("x-csrf-token")
+	token := c.GetHeader("x-csrf-token")
 
-	if subtle.ConstantTimeCompare([]byte(s.hash(ctx.Secret)), []byte(header)) == 1 {
+	if token == "" {
+		token = c.PostForm("csrf_token")
+	}
+
+	if subtle.ConstantTimeCompare([]byte(s.hash(ctx.Secret)), []byte(token)) == 1 {
 		return nil
 	}
 

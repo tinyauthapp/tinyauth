@@ -299,6 +299,7 @@ type OIDCClientConfig struct {
 	TrustedPostLogoutRedirectURIs []string `description:"List of trusted post logout redirect URIs." yaml:"trustedPostLogoutRedirectUris,omitempty"`
 	Trusted                       bool     `description:"Skip the consent screen for this trusted OIDC client." yaml:"trusted,omitempty"`
 	Name                          string   `description:"Client name in UI." yaml:"name,omitempty"`
+	SectorIdentifier              string   `description:"Sector identifier." yaml:"sectorIdentifier,omitempty"`
 }
 
 type ACLsConfig struct {

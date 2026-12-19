@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -87,7 +88,7 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 
 			if err == nil && userContext != nil {
 				m.log.App.Debug().Msgf("Authenticated user %s via session cookie", userContext.GetUsername())
-				c.Set("context", userContext)
+				c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), "userContext", userContext))
 				c.Next()
 				return
 			}
@@ -120,7 +121,7 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 				return
 			}
 
-			c.Set("context", userContext)
+			c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), "userContext", userContext))
 			c.Next()
 			return
 		}
@@ -134,11 +135,11 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 			}
 
 			if tailscaleContext != nil {
-				c.Set("context", &model.UserContext{
+				c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), "userContext", &model.UserContext{
 					Authenticated: false,
 					Provider:      model.ProviderTailscale,
 					Tailscale:     tailscaleContext,
-				})
+				}))
 			}
 		}
 

@@ -21,13 +21,14 @@ type OIDCConsent struct {
 }
 
 type OIDCSession struct {
-	Sub                   string
+	SessionID             string
+	Subject               string
 	AccessTokenHash       string
 	RefreshTokenHash      string
-	Scope                 string
-	ClientID              string
-	TokenExpiresAt        int64
+	AccessTokenExpiresAt  int64
 	RefreshTokenExpiresAt int64
+	ClientID              string
+	Scope                 string
 	Nonce                 string
 	UserinfoJson          string
 }

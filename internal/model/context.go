@@ -61,10 +61,15 @@ type UserContext struct {
 	OAuth         *OAuthContext
 	LDAP          *LDAPContext
 	Tailscale     *TailscaleContext
+	Meta          ContextMeta
 }
 
 type CSRFContext struct {
 	Secret string
+}
+
+type ContextMeta struct {
+	IdentityUUID string
 }
 
 type BaseContext struct {
@@ -124,20 +129,19 @@ func (c *UserContext) IsTailscale() bool {
 	return c.Provider == ProviderTailscale && c.Tailscale != nil
 }
 
-func (c *UserContext) NewFromGin(ginctx *gin.Context) (*UserContext, error) {
-	userContextValue, exists := ginctx.Get("context")
-
-	if !exists {
-		return nil, ErrUserContextNotFound
-	}
+func (c *UserContext) NewFromGin(ctx *gin.Context) (*UserContext, error) {
+	userContextValue := ctx.Request.Context().Value("userContext")
 
 	userContext, ok := userContextValue.(*UserContext)
 
 	if !ok || userContext == nil {
-		return nil, errors.New("invalid user context type")
+		return nil, ErrUserContextNotFound
 	}
 
-	if userContext.LDAP == nil && userContext.Local == nil && userContext.OAuth == nil && userContext.Tailscale == nil {
+	if userContext.LDAP == nil &&
+		userContext.Local == nil &&
+		userContext.OAuth == nil &&
+		userContext.Tailscale == nil {
 		return nil, errors.New("incomplete user context")
 	}
 
@@ -149,6 +153,9 @@ func (c *UserContext) NewFromSession(session SessionGetResult, identity Identity
 	*c = UserContext{
 		Authenticated: !session.SessionContext.Local.TOTPPending,
 		AuthTime:      time.Unix(session.Session.CreatedAt, 0).UTC(),
+		Meta: ContextMeta{
+			IdentityUUID: session.Session.IdentityUUID,
+		},
 	}
 
 	switch identity.ProviderType {
@@ -311,17 +318,13 @@ func (c *UserContext) TailscaleNodeName() string {
 	return ""
 }
 
-func (c *CSRFContext) NewFromGin(ginctx *gin.Context) (*CSRFContext, error) {
-	csrfContextValue, exists := ginctx.Get("csrf")
-
-	if !exists {
-		return nil, ErrCSRFContextNotFound
-	}
+func (c *CSRFContext) NewFromGin(ctx *gin.Context) (*CSRFContext, error) {
+	csrfContextValue := ctx.Request.Context().Value("csrfContext")
 
 	csrfContext, ok := csrfContextValue.(*CSRFContext)
 
 	if !ok || csrfContext == nil {
-		return nil, errors.New("invalid csrf context type")
+		return nil, ErrCSRFContextNotFound
 	}
 
 	*c = *csrfContext

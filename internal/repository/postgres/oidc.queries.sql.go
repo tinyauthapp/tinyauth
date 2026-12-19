@@ -11,54 +11,58 @@ import (
 
 const createOIDCSession = `-- name: CreateOIDCSession :one
 INSERT INTO "oidc_sessions" (
-    "sub",
+    "session_id",
+    "subject",
     "access_token_hash",
     "refresh_token_hash",
+    "access_token_expires_at",
+    "refresh_token_expires_at",
     "scope",
     "client_id",
-    "token_expires_at",
-    "refresh_token_expires_at",
     "nonce",
     "userinfo_json"
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-RETURNING sub, access_token_hash, refresh_token_hash, scope, client_id, token_expires_at, refresh_token_expires_at, nonce, userinfo_json
+RETURNING session_id, subject, access_token_hash, refresh_token_hash, access_token_expires_at, refresh_token_expires_at, client_id, scope, nonce, userinfo_json
 `
 
 type CreateOIDCSessionParams struct {
-	Sub                   string
+	SessionID             string
+	Subject               string
 	AccessTokenHash       string
 	RefreshTokenHash      string
+	AccessTokenExpiresAt  int64
+	RefreshTokenExpiresAt int64
 	Scope                 string
 	ClientID              string
-	TokenExpiresAt        int64
-	RefreshTokenExpiresAt int64
 	Nonce                 string
 	UserinfoJson          string
 }
 
 func (q *Queries) CreateOIDCSession(ctx context.Context, arg CreateOIDCSessionParams) (OIDCSession, error) {
 	row := q.db.QueryRowContext(ctx, createOIDCSession,
-		arg.Sub,
+		arg.SessionID,
+		arg.Subject,
 		arg.AccessTokenHash,
 		arg.RefreshTokenHash,
+		arg.AccessTokenExpiresAt,
+		arg.RefreshTokenExpiresAt,
 		arg.Scope,
 		arg.ClientID,
-		arg.TokenExpiresAt,
-		arg.RefreshTokenExpiresAt,
 		arg.Nonce,
 		arg.UserinfoJson,
 	)
 	var i OIDCSession
 	err := row.Scan(
-		&i.Sub,
+		&i.SessionID,
+		&i.Subject,
 		&i.AccessTokenHash,
 		&i.RefreshTokenHash,
-		&i.Scope,
-		&i.ClientID,
-		&i.TokenExpiresAt,
+		&i.AccessTokenExpiresAt,
 		&i.RefreshTokenExpiresAt,
+		&i.ClientID,
+		&i.Scope,
 		&i.Nonce,
 		&i.UserinfoJson,
 	)
@@ -67,16 +71,16 @@ func (q *Queries) CreateOIDCSession(ctx context.Context, arg CreateOIDCSessionPa
 
 const deleteExpiredOIDCSessions = `-- name: DeleteExpiredOIDCSessions :exec
 DELETE FROM "oidc_sessions"
-WHERE "token_expires_at" < $1 AND "refresh_token_expires_at" < $2
+WHERE "access_token_expires_at" < $1 AND "refresh_token_expires_at" < $2
 `
 
 type DeleteExpiredOIDCSessionsParams struct {
-	TokenExpiresAt        int64
+	AccessTokenExpiresAt  int64
 	RefreshTokenExpiresAt int64
 }
 
 func (q *Queries) DeleteExpiredOIDCSessions(ctx context.Context, arg DeleteExpiredOIDCSessionsParams) error {
-	_, err := q.db.ExecContext(ctx, deleteExpiredOIDCSessions, arg.TokenExpiresAt, arg.RefreshTokenExpiresAt)
+	_, err := q.db.ExecContext(ctx, deleteExpiredOIDCSessions, arg.AccessTokenExpiresAt, arg.RefreshTokenExpiresAt)
 	return err
 }
 
@@ -90,13 +94,13 @@ func (q *Queries) DeleteOIDCConsentByClientID(ctx context.Context, clientID stri
 	return err
 }
 
-const deleteOIDCSessionBySub = `-- name: DeleteOIDCSessionBySub :exec
+const deleteOIDCSessionBySID = `-- name: DeleteOIDCSessionBySID :exec
 DELETE FROM "oidc_sessions"
-WHERE "sub" = $1
+WHERE "session_id" = $1
 `
 
-func (q *Queries) DeleteOIDCSessionBySub(ctx context.Context, sub string) error {
-	_, err := q.db.ExecContext(ctx, deleteOIDCSessionBySub, sub)
+func (q *Queries) DeleteOIDCSessionBySID(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, deleteOIDCSessionBySID, sessionID)
 	return err
 }
 
@@ -122,66 +126,69 @@ func (q *Queries) GetOIDCConsentByIdentityAndClientID(ctx context.Context, arg G
 	return i, err
 }
 
-const getOIDCSessionByAccessTokenHash = `-- name: GetOIDCSessionByAccessTokenHash :one
-SELECT sub, access_token_hash, refresh_token_hash, scope, client_id, token_expires_at, refresh_token_expires_at, nonce, userinfo_json FROM "oidc_sessions"
+const getOIDCSessionByAccessToken = `-- name: GetOIDCSessionByAccessToken :one
+SELECT session_id, subject, access_token_hash, refresh_token_hash, access_token_expires_at, refresh_token_expires_at, client_id, scope, nonce, userinfo_json FROM "oidc_sessions"
 WHERE "access_token_hash" = $1
 `
 
-func (q *Queries) GetOIDCSessionByAccessTokenHash(ctx context.Context, accessTokenHash string) (OIDCSession, error) {
-	row := q.db.QueryRowContext(ctx, getOIDCSessionByAccessTokenHash, accessTokenHash)
+func (q *Queries) GetOIDCSessionByAccessToken(ctx context.Context, accessTokenHash string) (OIDCSession, error) {
+	row := q.db.QueryRowContext(ctx, getOIDCSessionByAccessToken, accessTokenHash)
 	var i OIDCSession
 	err := row.Scan(
-		&i.Sub,
+		&i.SessionID,
+		&i.Subject,
 		&i.AccessTokenHash,
 		&i.RefreshTokenHash,
-		&i.Scope,
-		&i.ClientID,
-		&i.TokenExpiresAt,
+		&i.AccessTokenExpiresAt,
 		&i.RefreshTokenExpiresAt,
+		&i.ClientID,
+		&i.Scope,
 		&i.Nonce,
 		&i.UserinfoJson,
 	)
 	return i, err
 }
 
-const getOIDCSessionByRefreshTokenHash = `-- name: GetOIDCSessionByRefreshTokenHash :one
-SELECT sub, access_token_hash, refresh_token_hash, scope, client_id, token_expires_at, refresh_token_expires_at, nonce, userinfo_json FROM "oidc_sessions"
+const getOIDCSessionByRefreshToken = `-- name: GetOIDCSessionByRefreshToken :one
+SELECT session_id, subject, access_token_hash, refresh_token_hash, access_token_expires_at, refresh_token_expires_at, client_id, scope, nonce, userinfo_json FROM "oidc_sessions"
 WHERE "refresh_token_hash" = $1
 `
 
-func (q *Queries) GetOIDCSessionByRefreshTokenHash(ctx context.Context, refreshTokenHash string) (OIDCSession, error) {
-	row := q.db.QueryRowContext(ctx, getOIDCSessionByRefreshTokenHash, refreshTokenHash)
+func (q *Queries) GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash string) (OIDCSession, error) {
+	row := q.db.QueryRowContext(ctx, getOIDCSessionByRefreshToken, refreshTokenHash)
 	var i OIDCSession
 	err := row.Scan(
-		&i.Sub,
+		&i.SessionID,
+		&i.Subject,
 		&i.AccessTokenHash,
 		&i.RefreshTokenHash,
-		&i.Scope,
-		&i.ClientID,
-		&i.TokenExpiresAt,
+		&i.AccessTokenExpiresAt,
 		&i.RefreshTokenExpiresAt,
+		&i.ClientID,
+		&i.Scope,
 		&i.Nonce,
 		&i.UserinfoJson,
 	)
 	return i, err
 }
 
-const getOIDCSessionBySub = `-- name: GetOIDCSessionBySub :one
-SELECT sub, access_token_hash, refresh_token_hash, scope, client_id, token_expires_at, refresh_token_expires_at, nonce, userinfo_json FROM "oidc_sessions"
-WHERE "sub" = $1
+const getOIDCSessionBySID = `-- name: GetOIDCSessionBySID :one
+SELECT session_id, subject, access_token_hash, refresh_token_hash, access_token_expires_at, refresh_token_expires_at, client_id, scope, nonce, userinfo_json FROM "oidc_sessions"
+WHERE "session_id" = $1
 `
 
-func (q *Queries) GetOIDCSessionBySub(ctx context.Context, sub string) (OIDCSession, error) {
-	row := q.db.QueryRowContext(ctx, getOIDCSessionBySub, sub)
+func (q *Queries) GetOIDCSessionBySID(ctx context.Context, sessionID string) (OIDCSession, error) {
+	row := q.db.QueryRowContext(ctx, getOIDCSessionBySID, sessionID)
 	var i OIDCSession
 	err := row.Scan(
-		&i.Sub,
+		&i.SessionID,
+		&i.Subject,
 		&i.AccessTokenHash,
 		&i.RefreshTokenHash,
-		&i.Scope,
-		&i.ClientID,
-		&i.TokenExpiresAt,
+		&i.AccessTokenExpiresAt,
 		&i.RefreshTokenExpiresAt,
+		&i.ClientID,
+		&i.Scope,
 		&i.Nonce,
 		&i.UserinfoJson,
 	)
@@ -224,37 +231,38 @@ const updateOIDCSession = `-- name: UpdateOIDCSession :one
 UPDATE "oidc_sessions" SET
     "access_token_hash" = $1,
     "refresh_token_hash" = $2,
-    "token_expires_at" = $3,
+    "access_token_expires_at" = $3,
     "refresh_token_expires_at" = $4
-WHERE "sub" = $5
-RETURNING sub, access_token_hash, refresh_token_hash, scope, client_id, token_expires_at, refresh_token_expires_at, nonce, userinfo_json
+WHERE "session_id" = $5
+RETURNING session_id, subject, access_token_hash, refresh_token_hash, access_token_expires_at, refresh_token_expires_at, client_id, scope, nonce, userinfo_json
 `
 
 type UpdateOIDCSessionParams struct {
 	AccessTokenHash       string
 	RefreshTokenHash      string
-	TokenExpiresAt        int64
+	AccessTokenExpiresAt  int64
 	RefreshTokenExpiresAt int64
-	Sub                   string
+	SessionID             string
 }
 
 func (q *Queries) UpdateOIDCSession(ctx context.Context, arg UpdateOIDCSessionParams) (OIDCSession, error) {
 	row := q.db.QueryRowContext(ctx, updateOIDCSession,
 		arg.AccessTokenHash,
 		arg.RefreshTokenHash,
-		arg.TokenExpiresAt,
+		arg.AccessTokenExpiresAt,
 		arg.RefreshTokenExpiresAt,
-		arg.Sub,
+		arg.SessionID,
 	)
 	var i OIDCSession
 	err := row.Scan(
-		&i.Sub,
+		&i.SessionID,
+		&i.Subject,
 		&i.AccessTokenHash,
 		&i.RefreshTokenHash,
-		&i.Scope,
-		&i.ClientID,
-		&i.TokenExpiresAt,
+		&i.AccessTokenExpiresAt,
 		&i.RefreshTokenExpiresAt,
+		&i.ClientID,
+		&i.Scope,
 		&i.Nonce,
 		&i.UserinfoJson,
 	)

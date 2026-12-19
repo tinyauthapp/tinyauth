@@ -2,8 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -37,26 +41,11 @@ type OIDCService struct {
 	config       *model.Config
 	runtime      *model.RuntimeConfig
 	storeFactory *StoreFactory
+	identity     *IdentityService
 
 	clients []morfo.Client
 	cache   *cache.CacheStore[[]byte]
 	morfo   *morfo.Morfo
-
-	//
-	//clients    map[string]model.OIDCClientConfig
-	//privateKey *rsa.PrivateKey
-	//publicKey  *rsa.PublicKey
-	//issuer     string
-	//
-	//caches struct {
-	//	code      *cache.CacheStore[AuthorizeCodeEntry]
-	//	usedCode  *cache.CacheStore[UsedCodeEntry]
-	//	authorize *cache.CacheStore[AuthorizeRequest]
-	//}
-	//
-	//mus struct {
-	//	consent sync.RWMutex
-	//}
 }
 
 type OIDCServiceInput struct {
@@ -80,7 +69,7 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 	}
 
 	// setup clients
-	clients := make([]morfo.Client, len(i.Config.OIDC.Clients))
+	clients := make([]morfo.Client, 0)
 
 	for id, c := range i.Config.OIDC.Clients {
 		secret := utils.GetSecret(c.ClientSecret, c.ClientSecretFile)
@@ -90,13 +79,35 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 		if c.Name == "" {
 			c.Name = utils.Capitalize(id)
 		}
+		sector := c.SectorIdentifier
+		if sector == "" {
+			for _, ru := range c.TrustedRedirectURIs {
+				u, err := url.Parse(ru)
+
+				if err != nil || u.Hostname() == "" {
+					return nil, errors.New("cannot determine sector identifier, set one manually in config")
+				}
+
+				hostname := strings.ToLower(u.Hostname())
+
+				if sector != "" && hostname != sector {
+					return nil, errors.New("cannot determine sector identifier, set one manually in config")
+				}
+
+				sector = hostname
+			}
+		}
+		if sector == "" {
+			return nil, errors.New("cannot determine sector identifier, set one manually in config")
+		}
 		clients = append(clients, morfo.Client{
-			ClientID:                      c.ID,
+			ClientID:                      c.ClientID,
 			ClientSecret:                  c.ClientSecret,
 			TrustedRedirectURIs:           c.TrustedRedirectURIs,
 			TrustedPostLogoutRedirectURIs: c.TrustedPostLogoutRedirectURIs,
 			SkipConsent:                   c.Trusted,
 			Name:                          c.Name,
+			SectorIdentifier:              sector,
 		})
 		i.Log.App.Debug().Str("client_id", c.ClientID).Msg("Loaded OIDC client configuration")
 	}
@@ -252,19 +263,20 @@ func (service *OIDCService) logout(w http.ResponseWriter, r *http.Request, l mor
 
 	u.Path = "/logout"
 	q := u.Query()
-	// TODO: Morfo should provide a .String() function
-	q.Set("logout_reason", string(l.Reason))
+	q.Set("logout_reason", l.Reason.String())
 	u.RawQuery = q.Encode()
 
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 
 func (service *OIDCService) userInfo(r *http.Request) (morfo.UserInformation, error) {
-	val := r.Context().Value("context")
+	val := r.Context().Value("userContext")
 
 	typ, ok := val.(*model.UserContext)
 	if !ok {
-		return morfo.UserInformation{}, errors.New("user info not found in context")
+		return morfo.UserInformation{
+			Authenticated: false,
+		}, nil
 	}
 
 	if typ.IsBasicAuth() {
@@ -274,9 +286,8 @@ func (service *OIDCService) userInfo(r *http.Request) (morfo.UserInformation, er
 	return morfo.UserInformation{
 		Authenticated: typ.Authenticated,
 		AuthTime:      &typ.AuthTime,
-		// TODO: should be the identity UUID
-		UserID: "",
-		Claims: service.claimsFromContext(typ),
+		UserID:        typ.Meta.IdentityUUID,
+		Claims:        service.claimsFromContext(typ),
 	}, nil
 }
 
@@ -323,34 +334,25 @@ func (service *OIDCService) claimsFromContext(uc *model.UserContext) morfo.UserI
 	return claims
 }
 
-// TODO: we need morfo to give us the request
-func (service *OIDCService) generateSub(_ morfo.SubOptions) (string, error) {
+func writeHashUnit(hasher hash.Hash, unit []byte) {
+	hasher.Write(binary.AppendUvarint(nil, uint64(len(unit))))
+	hasher.Write(unit)
+}
+
+func (service *OIDCService) generateSub(opts morfo.SubOptions) (string, error) {
 	if service.config.OIDC.LegacySubEnabled {
-		return "", errors.New("no sub options provided")
 		// Preserve the original username-based subject until the next breaking release.
-		//return utils.GenerateUUID(fmt.Sprintf("%s:%s", opts.User.Claims.PreferredUsername, opts.Client.ClientID)), nil
+		return utils.GenerateUUID(fmt.Sprintf("%s:%s", opts.User.Claims.PreferredUsername, opts.Client.ClientID)), nil
 	}
 
-	//if userContext.Provider == model.ProviderLocal {
-	//	if _, err := userContext.GetAuthUsername(); err != nil {
-	//		return "", err
-	//	}
-	//}
-	//
-	//providerUserID := userContext.GetProviderUserID()
-	//if providerUserID == "" {
-	//	return "", errors.New("missing provider user ID")
-	//}
-	//
-	//providerID := userContext.GetProviderID()
-	//if providerID == "" {
-	//	return "", errors.New("missing provider ID")
-	//}
-	//
-	//identity := fmt.Sprintf("%q:%q:%q:%q", providerUserID, providerID, userContext.Provider.String(), clientId)
-	//return utils.GenerateUUID(identity), nil
+	hasher := sha256.New()
 
-	return "", errors.New("no sub options provided")
+	writeHashUnit(hasher, []byte(opts.User.UserID))
+	writeHashUnit(hasher, []byte(opts.Client.SectorIdentifier))
+
+	subject := base64.RawURLEncoding.EncodeToString(hasher.Sum(nil))
+
+	return subject, nil
 }
 
 func (service *OIDCService) handleLogout(opts morfo.LogoutOptions) (bool, error) {
@@ -509,13 +511,13 @@ func (m *morfoDatabaseWrapper) UpsertConsent(ctx context.Context, params morfo.D
 	return nil
 }
 
-func (m *morfoDatabaseWrapper) DeleteSession(ctx context.Context, sub string) error {
+func (m *morfoDatabaseWrapper) DeleteSession(ctx context.Context, sid string) error {
 	store, err := m.storeFactory.ProvideStore()
 	if err != nil {
 		return err
 	}
 
-	err = store.DeleteOIDCSessionBySub(ctx, sub)
+	err = store.DeleteOIDCSessionBySID(ctx, sid)
 	if err != nil {
 		return fmt.Errorf("could not delete session: %w", err)
 	}
@@ -530,12 +532,13 @@ func (m *morfoDatabaseWrapper) CreateSession(ctx context.Context, params morfo.D
 	}
 
 	_, err = store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
-		Sub:                   params.Subject,
+		SessionID:             params.SessionID,
+		Subject:               params.Subject,
 		AccessTokenHash:       params.AccessTokenHash,
 		RefreshTokenHash:      params.RefreshTokenHash,
 		Scope:                 params.Scope,
 		ClientID:              params.ClientID,
-		TokenExpiresAt:        params.AccessTokenExpiry,
+		AccessTokenExpiresAt:  params.AccessTokenExpiry,
 		RefreshTokenExpiresAt: params.RefreshTokenExpiry,
 		Nonce:                 params.Nonce,
 		UserinfoJson:          params.UserInfoJSON,
@@ -555,10 +558,10 @@ func (m *morfoDatabaseWrapper) UpdateSession(ctx context.Context, params morfo.D
 	}
 
 	_, err = store.UpdateOIDCSession(ctx, repository.UpdateOIDCSessionParams{
-		Sub:                   params.Subject,
+		SessionID:             params.SessionID,
 		AccessTokenHash:       params.AccessTokenHash,
 		RefreshTokenHash:      params.RefreshTokenHash,
-		TokenExpiresAt:        params.AccessTokenExpiry,
+		AccessTokenExpiresAt:  params.AccessTokenExpiry,
 		RefreshTokenExpiresAt: params.RefreshTokenExpiry,
 	})
 
@@ -575,16 +578,17 @@ func (m *morfoDatabaseWrapper) GetSessionByRefreshToken(ctx context.Context, ref
 		return morfo.DatabaseSessionEntry{}, err
 	}
 
-	entry, err := store.GetOIDCSessionByRefreshTokenHash(ctx, refreshToken)
+	entry, err := store.GetOIDCSessionByRefreshToken(ctx, refreshToken)
 	if err != nil {
 		return morfo.DatabaseSessionEntry{}, fmt.Errorf("could not get oidc session: %w", err)
 	}
 
 	return morfo.DatabaseSessionEntry{
-		Subject:            entry.Sub,
+		SessionID:          entry.SessionID,
+		Subject:            entry.Subject,
 		AccessTokenHash:    entry.AccessTokenHash,
 		RefreshTokenHash:   entry.RefreshTokenHash,
-		AccessTokenExpiry:  entry.TokenExpiresAt,
+		AccessTokenExpiry:  entry.AccessTokenExpiresAt,
 		RefreshTokenExpiry: entry.RefreshTokenExpiresAt,
 		ClientID:           entry.ClientID,
 		Scope:              entry.Scope,
@@ -599,16 +603,17 @@ func (m *morfoDatabaseWrapper) GetSessionByAccessToken(ctx context.Context, acce
 		return morfo.DatabaseSessionEntry{}, err
 	}
 
-	entry, err := store.GetOIDCSessionByAccessTokenHash(ctx, accessToken)
+	entry, err := store.GetOIDCSessionByAccessToken(ctx, accessToken)
 	if err != nil {
 		return morfo.DatabaseSessionEntry{}, fmt.Errorf("could not get oidc session: %w", err)
 	}
 
 	return morfo.DatabaseSessionEntry{
-		Subject:            entry.Sub,
+		SessionID:          entry.SessionID,
+		Subject:            entry.Subject,
 		AccessTokenHash:    entry.AccessTokenHash,
 		RefreshTokenHash:   entry.RefreshTokenHash,
-		AccessTokenExpiry:  entry.TokenExpiresAt,
+		AccessTokenExpiry:  entry.AccessTokenExpiresAt,
 		RefreshTokenExpiry: entry.RefreshTokenExpiresAt,
 		ClientID:           entry.ClientID,
 		Scope:              entry.Scope,
@@ -637,7 +642,7 @@ func (service *OIDCService) cleanupRoutine(ctx context.Context) {
 			}
 
 			err = store.DeleteExpiredOIDCSessions(ctx, repository.DeleteExpiredOIDCSessionsParams{
-				TokenExpiresAt:        currentTime,
+				AccessTokenExpiresAt:  currentTime,
 				RefreshTokenExpiresAt: currentTime,
 			})
 
