@@ -119,7 +119,7 @@ type TokenResponse struct {
 	RefreshToken string `json:"refresh_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
-	IDToken      string `json:"id_token"`
+	IDToken      string `json:"id_token,omitempty"`
 	Scope        string `json:"scope"`
 }
 
@@ -433,6 +433,13 @@ func (service *OIDCService) ValidateAuthorizeParams(req AuthorizeRequest) error 
 	return nil
 }
 
+// ID tokens are only issued for OpenID Connect flows, which are defined by
+// the openid scope. A grant without it is a plain OAuth 2.0 flow and must
+// not receive an ID token.
+func (service *OIDCService) hasOpenIDScope(scope string) bool {
+	return slices.Contains(strings.Split(strings.ReplaceAll(scope, ",", " "), " "), "openid")
+}
+
 func (service *OIDCService) filterScopes(scopes []string) []string {
 	return utils.Filter(scopes, func(scope string) bool {
 		return slices.Contains(SupportedScopes, scope)
@@ -632,16 +639,23 @@ type GenerateAccessTokenParams struct {
 
 func (service *OIDCService) GenerateAccessToken(params GenerateAccessTokenParams) (*TokenResponse, error) {
 	userinfo := service.compileScopedUserinfo(params.CodeEntry.Userinfo, params.CodeEntry.Scope)
-	idToken, err := service.generateIDToken(generateIDTokenParmas{
-		client:   params.Client,
-		authTime: &params.CodeEntry.AuthTime,
-		nonce:    params.CodeEntry.Nonce,
-		sub:      params.CodeEntry.Userinfo.Subject,
-		userinfo: userinfo.ToClaims(),
-	})
 
-	if err != nil {
-		return nil, err
+	idToken := ""
+
+	if service.hasOpenIDScope(params.CodeEntry.Scope) {
+		var err error
+
+		idToken, err = service.generateIDToken(generateIDTokenParmas{
+			client:   params.Client,
+			authTime: &params.CodeEntry.AuthTime,
+			nonce:    params.CodeEntry.Nonce,
+			sub:      params.CodeEntry.Userinfo.Subject,
+			userinfo: userinfo.ToClaims(),
+		})
+
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	accessToken := utils.GenerateSecureString(32)
@@ -722,18 +736,24 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		return nil, err
 	}
 
-	// TODO: store auth time in the database so we can include it in the new ID token, for now we omit it
-	idToken, err := service.generateIDToken(generateIDTokenParmas{
-		client: &model.OIDCClientConfig{
-			ClientID: entry.ClientID,
-		},
-		nonce:    entry.Nonce,
-		sub:      entry.Sub,
-		userinfo: userinfo.ToClaims(),
-	})
+	idToken := ""
 
-	if err != nil {
-		return nil, err
+	if service.hasOpenIDScope(entry.Scope) {
+		var err error
+
+		// TODO: store auth time in the database so we can include it in the new ID token, for now we omit it
+		idToken, err = service.generateIDToken(generateIDTokenParmas{
+			client: &model.OIDCClientConfig{
+				ClientID: entry.ClientID,
+			},
+			nonce:    entry.Nonce,
+			sub:      entry.Sub,
+			userinfo: userinfo.ToClaims(),
+		})
+
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	accessToken := utils.GenerateSecureString(32)
