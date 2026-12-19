@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -1572,6 +1573,143 @@ func TestOIDCController_LinkedLocalIdentity(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, consent)
 			assert.Equal(t, local.UUID, consent.IdentityUUID)
+		})
+	}
+}
+
+func TestOIDCController_TokenBasicAuthFormEncodedCredentials(t *testing.T) {
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	cfg, runtime := test.CreateTestConfigs(t)
+
+	// A client whose id and secret contain characters that a spec-compliant
+	// client must form-encode before building the basic auth header.
+	client := model.OIDCClientConfig{
+		ClientID:            "encoded@client",
+		ClientSecret:        "p@:ss/w+rd%=",
+		TrustedRedirectURIs: []string{"https://test.example.com/callback"},
+		Name:                "Encoded Client",
+	}
+	cfg.OIDC.Clients["encoded"] = client
+
+	tdb, err := test.NewTestDatabase()
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		tdb.Close()
+	})
+
+	storeFactory := service.NewStoreFactory(service.StoreFactoryInput{
+		DatabaseType: model.DatabaseTypeSQLite,
+		Database:     tdb.DB(),
+	})
+
+	oidcService, err := service.NewOIDCService(service.OIDCServiceInput{
+		Log:          log,
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: storeFactory,
+		Ding:         ding.New(t.Context()),
+	})
+	require.NoError(t, err)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	group := router.Group("/api")
+
+	NewOIDCController(OIDCControllerInput{
+		Log:           log,
+		OIDCService:   oidcService,
+		RuntimeConfig: &runtime,
+		RouterGroup:   group,
+		MainRouter:    &router.RouterGroup,
+	})
+
+	user := model.UserContext{
+		Authenticated: true,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				ProviderUserID: "local:testuser",
+				Username:       "testuser",
+			},
+		},
+	}
+
+	exchangeCode := func(t *testing.T, form url.Values, authHeader string) *httptest.ResponseRecorder {
+		t.Helper()
+
+		code, err := oidcService.CreateCode(service.AuthorizeRequest{
+			Scope:        "openid",
+			ResponseType: "code",
+			ClientID:     client.ClientID,
+			RedirectURI:  "https://test.example.com/callback",
+		}, user)
+		require.NoError(t, err)
+
+		// Sessions are keyed by sub, so a previous exchange in this test
+		// would collide with the insert of the next one.
+		sub, err := oidcService.CreateSub(user, client.ClientID)
+		require.NoError(t, err)
+
+		err = oidcService.DeleteSessionBySub(t.Context(), sub)
+		require.NoError(t, err)
+
+		form.Set("grant_type", "authorization_code")
+		form.Set("code", code)
+		form.Set("redirect_uri", "https://test.example.com/callback")
+
+		req := httptest.NewRequest(http.MethodPost, "/api/oidc/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Authorization", authHeader)
+
+		recorder := httptest.NewRecorder()
+		serveControllerRequest(router, recorder, req)
+		return recorder
+	}
+
+	basicHeader := func(username string, password string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))
+	}
+
+	testCases := []struct {
+		description string
+		form        url.Values
+		authHeader  string
+	}{
+		{
+			description: "form-encoded basic credentials are accepted",
+			form:        url.Values{},
+			authHeader:  basicHeader(url.QueryEscape(client.ClientID), url.QueryEscape(client.ClientSecret)),
+		},
+		{
+			description: "unencoded basic credentials are accepted",
+			form:        url.Values{},
+			authHeader:  basicHeader(client.ClientID, client.ClientSecret),
+		},
+		{
+			description: "form client id is kept and only the missing secret is filled from basic auth",
+			form:        url.Values{"client_id": {client.ClientID}},
+			authHeader:  basicHeader("unknown-client", client.ClientSecret),
+		},
+		{
+			description: "form client secret is kept and only the missing id is filled from basic auth",
+			form:        url.Values{"client_secret": {client.ClientSecret}},
+			authHeader:  basicHeader(client.ClientID, "wrong-secret"),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			recorder := exchangeCode(t, tc.form, tc.authHeader)
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+
+			var res service.TokenResponse
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
+			assert.NotEmpty(t, res.AccessToken)
+			assert.NotEmpty(t, res.RefreshToken)
 		})
 	}
 }
