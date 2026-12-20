@@ -309,6 +309,17 @@ func (controller *ProxyController) proxyHandler(c *gin.Context) {
 
 	if !controller.useBrowserResponse(proxyCtx) {
 		c.Header("x-tinyauth-location", redirectURL)
+
+		// Advertise basic auth to non-browser clients using forward auth so
+		// they can prompt for credentials, but only when at least one
+		// configured provider can actually authenticate basic credentials.
+		// The browser check is explicit because nginx never uses browser
+		// responses, even for browsers going through its forward auth
+		// fallback.
+		if proxyCtx.Type == ForwardAuth && !proxyCtx.IsBrowser && controller.auth.BasicAuthConfigured() {
+			c.Header("WWW-Authenticate", `Basic realm="Tinyauth"`)
+		}
+
 		c.JSON(401, gin.H{
 			"status":  401,
 			"message": "Unauthorized",
