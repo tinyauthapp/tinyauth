@@ -165,6 +165,66 @@ func TestUserAllowedRule(t *testing.T) {
 			expected: EffectDeny,
 		},
 		{
+			name: "allows local user in allow list when block list does not match",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					Users: model.AppUsers{Block: "mallory", Allow: "alice,bob"},
+				},
+				UserContext: &model.UserContext{
+					Provider: model.ProviderLocal,
+					Local: &model.LocalContext{
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
+					},
+				},
+			},
+			expected: EffectAllow,
+		},
+		{
+			name: "denies local user in neither list when block and allow lists are both set",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					Users: model.AppUsers{Block: "mallory", Allow: "alice,bob"},
+				},
+				UserContext: &model.UserContext{
+					Provider: model.ProviderLocal,
+					Local: &model.LocalContext{
+						BaseContext: model.BaseContext{ProviderUserID: "local:charlie", Username: "charlie"},
+					},
+				},
+			},
+			expected: EffectDeny,
+		},
+		{
+			name: "denies local user in block list when block and allow lists are both set",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					Users: model.AppUsers{Block: "mallory", Allow: "alice,bob"},
+				},
+				UserContext: &model.UserContext{
+					Provider: model.ProviderLocal,
+					Local: &model.LocalContext{
+						BaseContext: model.BaseContext{ProviderUserID: "local:mallory", Username: "mallory"},
+					},
+				},
+			},
+			expected: EffectDeny,
+		},
+		{
+			name: "denies local user in both lists when block and allow lists are both set",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					Users: model.AppUsers{Block: "alice", Allow: "alice,bob"},
+				},
+				UserContext: &model.UserContext{
+					Provider: model.ProviderLocal,
+					Local: &model.LocalContext{
+						BaseContext: model.BaseContext{ProviderUserID: "local:alice", Username: "alice"},
+					},
+				},
+			},
+			expected: EffectDeny,
+		},
+		{
 			name: "abstains when allow list is empty",
 			ctx: &ACLContext{
 				ACLs: &model.App{

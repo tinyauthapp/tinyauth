@@ -75,7 +75,9 @@ func (rule *UserAllowedRule) Evaluate(ctx *ACLContext) Effect {
 			rule.Log.App.Debug().Str("username", username).Msg("User is in users block list, denying access")
 			return EffectDeny
 		}
-		return EffectAllow
+		if ctx.ACLs.Users.Allow == "" {
+			return EffectAllow
+		}
 	}
 
 	rule.Log.App.Debug().Msg("Checking users allow list")
