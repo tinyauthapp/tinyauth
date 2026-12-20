@@ -40,6 +40,12 @@ const (
 
 var BrowserUserAgentRegex = regexp.MustCompile("Chrome|Gecko|AppleWebKit|Opera|Edge")
 
+// NonBrowserUserAgentRegex matches clients whose user agent also matches
+// BrowserUserAgentRegex but which are not browsers, such as Thunderbird's
+// CalDAV and CardDAV client, which sends a Gecko user agent and needs the
+// Basic challenge rather than a login redirect.
+var NonBrowserUserAgentRegex = regexp.MustCompile("Thunderbird")
+
 var envoyAuthPath = "/api/auth/envoy?path="
 
 type Proxy struct {
@@ -654,7 +660,7 @@ func (controller *ProxyController) getProxyContext(c *gin.Context) (ProxyContext
 
 	// We don't care if the header is empty, we will just assume it's not a browser
 	userAgent, _ := controller.getHeader(c, "user-agent")
-	isBrowser := BrowserUserAgentRegex.MatchString(userAgent)
+	isBrowser := BrowserUserAgentRegex.MatchString(userAgent) && !NonBrowserUserAgentRegex.MatchString(userAgent)
 
 	if isBrowser {
 		controller.log.App.Debug().Msg("Request identified as coming from a browser client")
