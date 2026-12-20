@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Sessão encerrada",
   "logoutSuccessSubtitle": "Você foi desconectado",
   "logoutTitle": "Sair",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Você está atualmente logado como <code>{{username}}</code>, clique no botão abaixo para sair.",
   "logoutOauthSubtitle": "Você está atualmente logado como <code>{{username}}</code> usando o provedor {{provider}} OAuth, clique no botão abaixo para sair.",
   "notFoundTitle": "Página não encontrada",

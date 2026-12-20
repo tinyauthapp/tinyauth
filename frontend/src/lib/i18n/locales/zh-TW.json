@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "登出成功",
   "logoutSuccessSubtitle": "您已成功登出",
   "logoutTitle": "登出",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "您目前以 <code>{{username}}</code> 的身分登入。點擊下方按鈕以登出。",
   "logoutOauthSubtitle": "您目前使用 {{provider}} OAuth 供應商並以 <code>{{username}}</code> 的身分登入。點擊下方按鈕以登出。",
   "notFoundTitle": "找不到頁面",

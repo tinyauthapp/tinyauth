@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Logget ud",
   "logoutSuccessSubtitle": "Du er blevet logget ud",
   "logoutTitle": "Log ud",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Du er i øjeblikket logget ind som <code>{{username}}</code>. Klik på knappen nedenfor for at logge ud.",
   "logoutOauthSubtitle": "Du er i øjeblikket logget ind som <code>{{username}}</code> via {{provider}} OAuth-udbyderen. Klik på knappen nedenfor for at logge ud.",
   "notFoundTitle": "Siden blev ikke fundet",

@@ -30,6 +30,8 @@
   "logoutSuccessTitle": "Выход",
   "logoutSuccessSubtitle": "Вы вышли",
   "logoutTitle": "Выйти",
+  "logoutOidcTitle": "Confirm logout",
+  "logoutOidcSubtitle": "We couldn't verify where to redirect you after logout. Are you sure you want to log out?",
   "logoutUsernameSubtitle": "Вход выполнен как <code>{{username}}</code>, нажмите на кнопку ниже, чтобы выйти.",
   "logoutOauthSubtitle": "Вход выполнен как <code>{{username}}</code> с использованием {{provider}} OAuth, нажмите кнопку ниже, чтобы выйти.",
   "notFoundTitle": "Страница не найдена",
