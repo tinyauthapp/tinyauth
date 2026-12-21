@@ -76,45 +76,77 @@ func TestEncodeBasicAuth(t *testing.T) {
 }
 
 func TestCheckIPFilter(t *testing.T) {
-	// Exact match IPv4
-	ok, err := utils.CheckIPFilter("10.10.0.1", "10.10.0.1")
-	assert.NoError(t, err)
-	assert.Equal(t, true, ok)
+	tests := []struct {
+		name     string
+		filter   string
+		ip       string
+		expected bool
+		err      string
+	}{
+		{name: "exact match IPv4", filter: "10.10.0.1", ip: "10.10.0.1", expected: true},
+		{name: "non-match IPv4", filter: "10.10.0.1", ip: "10.10.0.2", expected: false},
+		{name: "CIDR match IPv4", filter: "10.10.0.0/24", ip: "10.10.0.2", expected: true},
+		{name: "CIDR non-match IPv4", filter: "10.10.0.0/24", ip: "10.5.0.1", expected: false},
+		{name: "CIDR match IPv4 with '-' instead of '/'", filter: "10.10.10.0-24", ip: "10.10.10.5", expected: true},
+		{name: "range match IPv4", filter: "10.0.0.5-10.0.0.9", ip: "10.0.0.7", expected: true},
+		{name: "range match on start address", filter: "10.0.0.5-10.0.0.9", ip: "10.0.0.5", expected: true},
+		{name: "range match on end address", filter: "10.0.0.5-10.0.0.9", ip: "10.0.0.9", expected: true},
+		{name: "range non-match below range", filter: "10.0.0.5-10.0.0.9", ip: "10.0.0.4", expected: false},
+		{name: "range non-match above range", filter: "10.0.0.5-10.0.0.9", ip: "10.0.0.10", expected: false},
+		{name: "range match IPv6", filter: "2001:db8::1-2001:db8::9", ip: "2001:db8::5", expected: true},
+		{name: "range non-match IPv6", filter: "2001:db8::1-2001:db8::9", ip: "2001:db8::a", expected: false},
+		{name: "invalid CIDR", filter: "10.10.0.0/222", ip: "10.0.0.1", expected: false, err: "invalid cidr notation: invalid CIDR address: 10.10.0.0/222"},
+		{name: "invalid IP in filter", filter: "invalid_ip", ip: "10.5.5.5", expected: false, err: "invalid ip address"},
+		{name: "invalid IP to check", filter: "10.10.10.10", ip: "invalid_ip", expected: false, err: "invalid ip address"},
+		{name: "reversed range", filter: "10.0.0.9-10.0.0.5", ip: "10.0.0.7", expected: false, err: "invalid ip range: start address is greater than end address"},
+		{name: "range with mixed address families", filter: "10.0.0.5-2001:db8::9", ip: "10.0.0.7", expected: false, err: "invalid ip range: address families do not match"},
+		{name: "range with invalid end", filter: "10.0.0.5-banana", ip: "10.0.0.7", expected: false, err: "invalid ip range notation"},
+	}
 
-	// Non-match IPv4
-	ok, err = utils.CheckIPFilter("10.10.0.1", "10.10.0.2")
-	assert.NoError(t, err)
-	assert.Equal(t, false, ok)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ok, err := utils.CheckIPFilter(tt.filter, tt.ip)
 
-	// CIDR match IPv4
-	ok, err = utils.CheckIPFilter("10.10.0.0/24", "10.10.0.2")
-	assert.NoError(t, err)
-	assert.Equal(t, true, ok)
+			if tt.err != "" {
+				assert.ErrorContains(t, err, tt.err)
+			} else {
+				assert.NoError(t, err)
+			}
 
-	// CIDR match IPv4 with '-' instead of '/'
-	ok, err = utils.CheckIPFilter("10.10.10.0-24", "10.10.10.5")
-	assert.NoError(t, err)
-	assert.Equal(t, true, ok)
+			assert.Equal(t, tt.expected, ok)
+		})
+	}
+}
 
-	// CIDR non-match IPv4
-	ok, err = utils.CheckIPFilter("10.10.0.0/24", "10.5.0.1")
-	assert.NoError(t, err)
-	assert.Equal(t, false, ok)
+func TestValidateIPFilter(t *testing.T) {
+	tests := []struct {
+		name    string
+		filter  string
+		wantErr bool
+	}{
+		{name: "single IP", filter: "10.0.0.1", wantErr: false},
+		{name: "CIDR", filter: "10.0.0.0/24", wantErr: false},
+		{name: "range", filter: "10.0.0.5-10.0.0.9", wantErr: false},
+		{name: "legacy shorthand", filter: "10.0.0.0-24", wantErr: false},
+		{name: "IPv6 range", filter: "2001:db8::1-2001:db8::9", wantErr: false},
+		{name: "invalid IP", filter: "not-an-ip", wantErr: true},
+		{name: "invalid CIDR", filter: "10.0.0.0/222", wantErr: true},
+		{name: "reversed range", filter: "10.0.0.9-10.0.0.5", wantErr: true},
+		{name: "range with invalid end", filter: "10.0.0.5-banana", wantErr: true},
+		{name: "empty filter", filter: "", wantErr: true},
+	}
 
-	// Invalid CIDR
-	ok, err = utils.CheckIPFilter("10.10.0.0/222", "10.0.0.1")
-	assert.ErrorContains(t, err, "invalid cidr notation: invalid CIDR address: 10.10.0.0/222")
-	assert.Equal(t, false, ok)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := utils.ValidateIPFilter(tt.filter)
 
-	// Invalid IP in filter
-	ok, err = utils.CheckIPFilter("invalid_ip", "10.5.5.5")
-	assert.ErrorContains(t, err, "invalid ip address")
-	assert.Equal(t, false, ok)
-
-	// Invalid IP to check
-	ok, err = utils.CheckIPFilter("10.10.10.10", "invalid_ip")
-	assert.ErrorContains(t, err, "invalid ip address")
-	assert.Equal(t, false, ok)
+			if tt.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
 }
 
 func TestCheckFilter(t *testing.T) {
