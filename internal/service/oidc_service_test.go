@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/tinyauthapp/tinyauth/internal/test"
 
 	"github.com/tinyauthapp/tinyauth/internal/model"
+	"github.com/tinyauthapp/tinyauth/internal/repository"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
 )
 
@@ -659,4 +661,158 @@ func TestOIDCService_ConsentIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOIDCService_RefreshAccessTokenRotation(t *testing.T) {
+	dir := t.TempDir()
+
+	cfg := model.Config{
+		OIDC: model.OIDCConfig{
+			PrivateKeyPath: dir + "/key.pem",
+			PublicKeyPath:  dir + "/key.pub",
+			Clients: map[string]model.OIDCClientConfig{
+				"test-client": {
+					ClientID:     "test-client",
+					ClientSecret: "test-secret",
+				},
+			},
+		},
+		Auth: model.AuthConfig{
+			SessionExpiry: 3600,
+		},
+	}
+
+	runtime := model.RuntimeConfig{
+		AppURL: "https://tinyauth.example.com",
+	}
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	ctx := context.Background()
+	dg := ding.New(ctx)
+
+	tdb, err := test.NewTestDatabase()
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		tdb.Close()
+	})
+
+	storeFactory := NewStoreFactory(StoreFactoryInput{
+		DatabaseType: model.DatabaseTypeSQLite,
+		Database:     tdb.DB(),
+	})
+
+	svc, err := NewOIDCService(OIDCServiceInput{
+		Log:          log,
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: storeFactory,
+		Ding:         dg,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, svc)
+
+	// createSession issues a token pair for its own subject and returns the
+	// refresh token, so every case rotates its own session.
+	createSession := func(t *testing.T, sub string) string {
+		t.Helper()
+
+		user := newTestUser()
+		user.Subject = sub
+
+		res, err := svc.GenerateAccessToken(GenerateAccessTokenParams{
+			Ctx:    ctx,
+			Client: &model.OIDCClientConfig{ClientID: "test-client"},
+			CodeEntry: &AuthorizeCodeEntry{
+				Scope:    "openid",
+				ClientID: "test-client",
+				Nonce:    "test-nonce",
+				Userinfo: user,
+				AuthTime: time.Now(),
+			},
+		})
+		require.NoError(t, err)
+
+		return res.RefreshToken
+	}
+
+	t.Run("rotation issues a new token and the new token works", func(t *testing.T) {
+		tokenA := createSession(t, "rotation-sub")
+
+		resB, err := svc.RefreshAccessToken(ctx, tokenA, "test-client")
+		require.NoError(t, err)
+		require.NotEmpty(t, resB.RefreshToken)
+		assert.NotEqual(t, tokenA, resB.RefreshToken)
+
+		resC, err := svc.RefreshAccessToken(ctx, resB.RefreshToken, "test-client")
+		require.NoError(t, err)
+		assert.NotEqual(t, resB.RefreshToken, resC.RefreshToken)
+	})
+
+	t.Run("second refresh with the same token fails", func(t *testing.T) {
+		tokenA := createSession(t, "double-refresh-sub")
+
+		_, err := svc.RefreshAccessToken(ctx, tokenA, "test-client")
+		require.NoError(t, err)
+
+		_, err = svc.RefreshAccessToken(ctx, tokenA, "test-client")
+		require.ErrorIs(t, err, ErrRefreshTokenReuse)
+	})
+
+	t.Run("replaying a rotated-out token revokes the session", func(t *testing.T) {
+		tokenA := createSession(t, "replay-sub")
+
+		resB, err := svc.RefreshAccessToken(ctx, tokenA, "test-client")
+		require.NoError(t, err)
+
+		_, err = svc.RefreshAccessToken(ctx, tokenA, "test-client")
+		require.ErrorIs(t, err, ErrRefreshTokenReuse)
+
+		// The session the legitimate rotation created is revoked too, so
+		// the current token is dead as well.
+		_, err = svc.RefreshAccessToken(ctx, resB.RefreshToken, "test-client")
+		require.ErrorIs(t, err, ErrTokenNotFound)
+
+		store, err := storeFactory.ProvideStore()
+		require.NoError(t, err)
+
+		_, err = store.GetOIDCSessionBySub(ctx, "replay-sub")
+		require.ErrorIs(t, err, repository.ErrNotFound)
+	})
+
+	t.Run("unknown token is not treated as reuse", func(t *testing.T) {
+		_, err := svc.RefreshAccessToken(ctx, "never-issued-token", "test-client")
+		require.ErrorIs(t, err, ErrTokenNotFound)
+	})
+
+	t.Run("concurrent refreshes of one token succeed exactly once", func(t *testing.T) {
+		tokenA := createSession(t, "concurrent-sub")
+
+		var wg sync.WaitGroup
+
+		errs := make([]error, 2)
+
+		for i := range errs {
+			wg.Add(1)
+
+			go func() {
+				defer wg.Done()
+				_, errs[i] = svc.RefreshAccessToken(ctx, tokenA, "test-client")
+			}()
+		}
+
+		wg.Wait()
+
+		successes := 0
+
+		for _, err := range errs {
+			if err == nil {
+				successes++
+			}
+		}
+
+		assert.Equal(t, 1, successes)
+	})
 }
