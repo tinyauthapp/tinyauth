@@ -40,7 +40,26 @@ const (
 
 var BrowserUserAgentRegex = regexp.MustCompile("Chrome|Gecko|AppleWebKit|Opera|Edge")
 
+// Envoy's ext_authz HTTP service appends the original path (with its query) to
+// the configured path prefix. With the prefix /api/auth/envoy?path= the request
+// URI is /api/auth/envoy?path=/foo?bar=baz, with the prefix /api/auth/envoy it is
+// /api/auth/envoy/foo?bar=baz. The second form is needed where the prefix cannot
+// contain a query, e.g. the Gateway API's ExternalAuth filter.
 var envoyAuthPath = "/api/auth/envoy?path="
+var envoyAuthPathPrefix = "/api/auth/envoy"
+
+// envoyOriginalPath returns the original request path (and query) that envoy
+// appended to the request URI, in either form.
+func envoyOriginalPath(requestURI string) (string, bool) {
+	if strings.HasPrefix(requestURI, envoyAuthPath) {
+		p := strings.TrimPrefix(requestURI, envoyAuthPath)
+		return p, strings.TrimSpace(p) != ""
+	}
+	if strings.HasPrefix(requestURI, envoyAuthPathPrefix+"/") {
+		return strings.TrimPrefix(requestURI, envoyAuthPathPrefix), true
+	}
+	return "", false
+}
 
 type Proxy struct {
 	Proxy string `uri:"proxy" binding:"required"`
@@ -90,6 +109,8 @@ func NewProxyController(i ProxyControllerInput) *ProxyController {
 
 	proxyGroup := i.RouterGroup.Group("/auth")
 	proxyGroup.Any("/:proxy", controller.proxyHandler)
+	// only envoy, see envoyOriginalPath
+	proxyGroup.Any("/:proxy/*path", controller.proxyHandler)
 
 	return controller
 }
@@ -475,14 +496,10 @@ func (controller *ProxyController) getExtAuthzContext(c *gin.Context) (ProxyCont
 		return ProxyContext{}, errors.New("host not found")
 	}
 
-	// The path is attached to the end of the /api/auth/envoy?path= string so we just strip it out
-	if !strings.HasPrefix(c.Request.RequestURI, envoyAuthPath) {
-		return ProxyContext{}, errors.New("path not found")
-	}
+	// The path is attached to the end of the request URI so we just strip it out
+	p, ok := envoyOriginalPath(c.Request.RequestURI)
 
-	p := strings.TrimPrefix(c.Request.RequestURI, envoyAuthPath)
-
-	if strings.TrimSpace(p) == "" {
+	if !ok {
 		return ProxyContext{}, errors.New("path not found")
 	}
 
@@ -550,8 +567,7 @@ func (controller *ProxyController) compareProxyContext(ctx1, ctx2 ProxyContext) 
 func (controller *ProxyController) includedAuthModules(c *gin.Context, discoveredModules []AuthModuleType) []AuthModuleType {
 	var modules []AuthModuleType
 
-	if strings.HasPrefix(c.Request.RequestURI, envoyAuthPath) &&
-		strings.TrimPrefix(c.Request.RequestURI, envoyAuthPath) != "" {
+	if _, ok := envoyOriginalPath(c.Request.RequestURI); ok {
 		modules = append(modules, ExtAuthz)
 	}
 
@@ -585,6 +601,11 @@ func (controller *ProxyController) getProxyContext(c *gin.Context) (ProxyContext
 
 	if err != nil {
 		return ProxyContext{}, err
+	}
+
+	// A path after the proxy name only carries the original path for envoy
+	if c.Param("path") != "" && proxy != Envoy {
+		return ProxyContext{}, fmt.Errorf("unexpected path for proxy: %v", req.Proxy)
 	}
 
 	controller.log.App.Debug().Msgf("Determined proxy type: %v", proxy)
