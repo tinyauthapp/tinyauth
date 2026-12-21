@@ -179,6 +179,26 @@ func TestOIDCController(t *testing.T) {
 			},
 		},
 		{
+			description: "Authorize redirects to callback with error when the response type asks for an id token",
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				q := url.Values{}
+				q.Set("scope", "openid")
+				q.Set("response_type", "id_token") // implicit flow is not supported, ID tokens only come from the code flow
+				q.Set("client_id", "some-client-id")
+				q.Set("redirect_uri", "https://test.example.com/callback")
+				q.Set("state", "state-123")
+
+				req := httptest.NewRequest("GET", "/authorize?"+q.Encode(), nil)
+				router.ServeHTTP(recorder, req)
+
+				assert.Equal(t, http.StatusFound, recorder.Code)
+				location := recorder.Header().Get("Location")
+				assert.True(t, strings.HasPrefix(location, "https://test.example.com/callback?"))
+				assert.Contains(t, location, "error=unsupported_response_type")
+				assert.Contains(t, location, "state=state-123")
+			},
+		},
+		{
 			description: "Authorize redirects to consent screen on a valid request",
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				q := url.Values{}
@@ -931,6 +951,55 @@ func TestOIDCController(t *testing.T) {
 			},
 		},
 		{
+			description: "Token exchanges an authorization code without an id token when the openid scope was not granted",
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				code, err := oidcService.CreateCode(service.AuthorizeRequest{
+					Scope:        "profile email",
+					ResponseType: "code",
+					ClientID:     "some-client-id",
+					RedirectURI:  "https://test.example.com/callback",
+				}, model.UserContext{
+					Authenticated: true,
+					Provider:      model.ProviderLocal,
+					Local: &model.LocalContext{
+						BaseContext: model.BaseContext{
+							ProviderUserID: "local:otheruser",
+							Username:       "otheruser",
+							Name:           "Other User",
+							Email:          "otheruser@example.com",
+						},
+					},
+				})
+				require.NoError(t, err)
+
+				form := url.Values{}
+				form.Set("grant_type", "authorization_code")
+				form.Set("client_id", "some-client-id")
+				form.Set("client_secret", "some-client-secret")
+				form.Set("code", code)
+				form.Set("redirect_uri", "https://test.example.com/callback")
+
+				req := httptest.NewRequest("POST", "/api/oidc/token", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				router.ServeHTTP(recorder, req)
+
+				assert.Equal(t, http.StatusOK, recorder.Code)
+
+				var res service.TokenResponse
+				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
+				assert.NotEmpty(t, res.AccessToken)
+				assert.NotEmpty(t, res.RefreshToken)
+				assert.Empty(t, res.IDToken)
+				assert.Equal(t, "profile email", res.Scope)
+				assert.NotContains(t, recorder.Body.String(), `"id_token"`)
+
+				// The access token is a regular OAuth 2.0 access token backed by a session.
+				session, err := store.GetOIDCSessionByAccessTokenHash(ctx, oidcService.Hash(res.AccessToken))
+				require.NoError(t, err)
+				assert.Equal(t, "profile email", session.Scope)
+			},
+		},
+		{
 			description: "Token deletes the session and returns invalid_grant when a code is reused",
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
 				expiry := time.Now().Add(time.Hour).Unix()
@@ -1007,6 +1076,80 @@ func TestOIDCController(t *testing.T) {
 				session, err := store.GetOIDCSessionByAccessTokenHash(ctx, oidcService.Hash(res.AccessToken))
 				require.NoError(t, err)
 				assert.JSONEq(t, `{"sub":"refresh-sub","name":"Test User"}`, session.UserinfoJson)
+			},
+		},
+		{
+			description: "Token refreshes an access token with an id token when the original grant had the openid scope",
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				expiry := time.Now().Add(time.Hour).Unix()
+
+				_, err := store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
+					Sub:                   "refresh-openid-sub",
+					AccessTokenHash:       "refresh-openid-access-hash",
+					RefreshTokenHash:      oidcService.Hash("valid-refresh-token-openid"),
+					Scope:                 "openid profile",
+					ClientID:              "some-client-id",
+					TokenExpiresAt:        expiry,
+					RefreshTokenExpiresAt: expiry,
+					UserinfoJson:          `{"sub":"refresh-openid-sub","name":"Test User"}`,
+				})
+				require.NoError(t, err)
+
+				form := url.Values{}
+				form.Set("grant_type", "refresh_token")
+				form.Set("client_id", "some-client-id")
+				form.Set("client_secret", "some-client-secret")
+				form.Set("refresh_token", "valid-refresh-token-openid")
+
+				req := httptest.NewRequest("POST", "/api/oidc/token", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				router.ServeHTTP(recorder, req)
+
+				assert.Equal(t, http.StatusOK, recorder.Code)
+
+				var res service.TokenResponse
+				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
+				assert.NotEmpty(t, res.AccessToken)
+				assert.NotEmpty(t, res.RefreshToken)
+				assert.NotEmpty(t, res.IDToken)
+			},
+		},
+		{
+			description: "Token refreshes an access token without an id token when the original grant had no openid scope",
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				expiry := time.Now().Add(time.Hour).Unix()
+
+				_, err := store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
+					Sub:                   "refresh-no-openid-sub",
+					AccessTokenHash:       "refresh-no-openid-access-hash",
+					RefreshTokenHash:      oidcService.Hash("valid-refresh-token-no-openid"),
+					Scope:                 "profile email",
+					ClientID:              "some-client-id",
+					TokenExpiresAt:        expiry,
+					RefreshTokenExpiresAt: expiry,
+					UserinfoJson:          `{"sub":"refresh-no-openid-sub","name":"Test User","email":"testuser@example.com"}`,
+				})
+				require.NoError(t, err)
+
+				form := url.Values{}
+				form.Set("grant_type", "refresh_token")
+				form.Set("client_id", "some-client-id")
+				form.Set("client_secret", "some-client-secret")
+				form.Set("refresh_token", "valid-refresh-token-no-openid")
+
+				req := httptest.NewRequest("POST", "/api/oidc/token", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				router.ServeHTTP(recorder, req)
+
+				assert.Equal(t, http.StatusOK, recorder.Code)
+
+				var res service.TokenResponse
+				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
+				assert.NotEmpty(t, res.AccessToken)
+				assert.NotEmpty(t, res.RefreshToken)
+				assert.NotEqual(t, "valid-refresh-token-no-openid", res.RefreshToken)
+				assert.Empty(t, res.IDToken)
+				assert.NotContains(t, recorder.Body.String(), `"id_token"`)
 			},
 		},
 		{
