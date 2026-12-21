@@ -922,7 +922,7 @@ func TestProxyController(t *testing.T) {
 			},
 		},
 		{
-			description: "Authorization header should be preserved when not basic auth acls",
+			description: "Client authorization header should not be forwarded when not basic auth acls",
 			middlewares: []gin.HandlerFunc{
 				simpleCtx,
 			},
@@ -935,9 +935,25 @@ func TestProxyController(t *testing.T) {
 				router.ServeHTTP(recorder, req)
 
 				assert.Equal(t, http.StatusOK, recorder.Code)
-				authorizationHeader := recorder.Header().Get("Authorization")
-				assert.NotEmpty(t, authorizationHeader)
-				assert.Equal(t, "Bearer mytoken", authorizationHeader)
+				assert.Empty(t, recorder.Header().Get("Authorization"))
+				assert.NotEmpty(t, recorder.Header().Get("Remote-User"))
+			},
+		},
+		{
+			description: "Client basic authorization header should not be forwarded when not basic auth acls",
+			middlewares: []gin.HandlerFunc{
+				simpleCtx,
+			},
+			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+				req := httptest.NewRequest("GET", "/api/auth/traefik", nil)
+				req.Header.Set("x-forwarded-host", "test.example.com")
+				req.Header.Set("x-forwarded-proto", "https")
+				req.Header.Set("x-forwarded-uri", "/")
+				req.Header.Set("authorization", fmt.Sprintf("Basic %s", base64.StdEncoding.EncodeToString([]byte("testuser:secret"))))
+				router.ServeHTTP(recorder, req)
+
+				assert.Equal(t, http.StatusOK, recorder.Code)
+				assert.Empty(t, recorder.Header().Get("Authorization"))
 			},
 		},
 		{
