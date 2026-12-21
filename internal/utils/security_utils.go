@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -124,4 +125,38 @@ func ParseBasicAuth(auth string) (username, password string, ok bool) {
 	}
 	req.Header.Set("Authorization", auth)
 	return req.BasicAuth()
+}
+
+// ParseFormEncodedBasicAuth parses a basic authorization header whose
+// username and password were encoded with the application/x-www-form-urlencoded
+// encoding before the header was built, as required for OAuth 2.0 client
+// authentication by RFC 6749 section 2.3.1.
+func ParseFormEncodedBasicAuth(auth string) (username, password string, ok bool) {
+	username, password, ok = ParseBasicAuth(auth)
+
+	if !ok {
+		return "", "", false
+	}
+
+	return decodeFormEncodedCredential(username), decodeFormEncodedCredential(password), true
+}
+
+func decodeFormEncodedCredential(credential string) string {
+	// A credential without any escape was not form-encoded, so return it
+	// as-is. Decoding it anyway would corrupt values such as a secret with
+	// a literal +, which unescaping would turn into a space.
+	if !strings.Contains(credential, "%") {
+		return credential
+	}
+
+	decoded, err := url.QueryUnescape(credential)
+
+	// A malformed escape means the credential was most likely sent
+	// unencoded with a literal % in it, so keep the original value
+	// instead of failing or mangling the authentication attempt.
+	if err != nil {
+		return credential
+	}
+
+	return decoded
 }

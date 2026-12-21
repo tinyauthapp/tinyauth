@@ -1,6 +1,8 @@
 package utils_test
 
 import (
+	"encoding/base64"
+	"net/url"
 	"os"
 	"testing"
 
@@ -73,6 +75,85 @@ func TestEncodeBasicAuth(t *testing.T) {
 	password = ""
 	expected = "dXNlcjo=" // base64 of "user:"
 	assert.Equal(t, expected, utils.EncodeBasicAuth(username, password))
+}
+
+func TestParseFormEncodedBasicAuth(t *testing.T) {
+	testCases := []struct {
+		description  string
+		username     string
+		password     string
+		wantUsername string
+		wantPassword string
+		wantOk       bool
+	}{
+		{
+			description:  "unencoded credentials pass through unchanged",
+			username:     "some-client-id",
+			password:     "some-client-secret",
+			wantUsername: "some-client-id",
+			wantPassword: "some-client-secret",
+			wantOk:       true,
+		},
+		{
+			description:  "form-encoded username and password are decoded",
+			username:     url.QueryEscape("client@id"),
+			password:     url.QueryEscape("p@:ss/w rd"),
+			wantUsername: "client@id",
+			wantPassword: "p@:ss/w rd",
+			wantOk:       true,
+		},
+		{
+			description:  "form-encoded reserved characters in the secret are decoded",
+			username:     "client",
+			password:     url.QueryEscape("a+b=c%&d"),
+			wantUsername: "client",
+			wantPassword: "a+b=c%&d",
+			wantOk:       true,
+		},
+		{
+			description:  "unencoded secret with a literal plus is not corrupted",
+			username:     "client",
+			password:     "abc+def",
+			wantUsername: "client",
+			wantPassword: "abc+def",
+			wantOk:       true,
+		},
+		{
+			description:  "unencoded secret with a malformed percent escape is not corrupted",
+			username:     "client",
+			password:     "pa%zz",
+			wantUsername: "client",
+			wantPassword: "pa%zz",
+			wantOk:       true,
+		},
+		{
+			description:  "unencoded username with a trailing percent is not corrupted",
+			username:     "user%",
+			password:     "pass",
+			wantUsername: "user%",
+			wantPassword: "pass",
+			wantOk:       true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			auth := "Basic " + base64.StdEncoding.EncodeToString([]byte(tc.username+":"+tc.password))
+
+			username, password, ok := utils.ParseFormEncodedBasicAuth(auth)
+
+			assert.Equal(t, tc.wantOk, ok)
+			assert.Equal(t, tc.wantUsername, username)
+			assert.Equal(t, tc.wantPassword, password)
+		})
+	}
+
+	// Headers that are not valid basic auth at all
+	_, _, ok := utils.ParseFormEncodedBasicAuth("Bearer some-token")
+	assert.False(t, ok)
+
+	_, _, ok = utils.ParseFormEncodedBasicAuth("Basic !!!")
+	assert.False(t, ok)
 }
 
 func TestCheckIPFilter(t *testing.T) {

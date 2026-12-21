@@ -19,6 +19,7 @@ import (
 
 	"github.com/tinyauthapp/tinyauth/internal/model"
 	"github.com/tinyauthapp/tinyauth/internal/service"
+	"github.com/tinyauthapp/tinyauth/internal/utils"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
 )
 
@@ -568,7 +569,7 @@ func (controller *OIDCController) token(c *gin.Context) {
 	if creds.ClientID == "" || creds.ClientSecret == "" {
 		controller.log.App.Debug().Msg("Client credentials not found in form, trying basic auth")
 
-		clientId, clientSecret, ok := c.Request.BasicAuth()
+		clientId, clientSecret, ok := utils.ParseFormEncodedBasicAuth(c.GetHeader("Authorization"))
 
 		if !ok {
 			controller.log.App.Warn().Msg("Client credentials not found in basic auth")
@@ -579,8 +580,16 @@ func (controller *OIDCController) token(c *gin.Context) {
 			return
 		}
 
-		creds.ClientID = clientId
-		creds.ClientSecret = clientSecret
+		// Only fill in the credentials that are missing from the form, a
+		// value that was sent in the form should never be silently
+		// overwritten by the basic auth header.
+		if creds.ClientID == "" {
+			creds.ClientID = clientId
+		}
+
+		if creds.ClientSecret == "" {
+			creds.ClientSecret = clientSecret
+		}
 	}
 
 	// END - we don't support other authentication methods
