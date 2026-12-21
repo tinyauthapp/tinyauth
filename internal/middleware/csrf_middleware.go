@@ -22,6 +22,7 @@ var (
 		"GET /.well-known/jwks.json",
 		"GET /.well-known/webfinger",
 		"* /api/auth/:proxy",
+		"* /api/auth/:proxy/*path",
 		"GET /api/oauth/callback/:provider",
 		"GET /authorize",
 		"POST /authorize",
