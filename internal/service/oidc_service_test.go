@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/tinyauthapp/tinyauth/internal/test"
 
 	"github.com/tinyauthapp/tinyauth/internal/model"
+	"github.com/tinyauthapp/tinyauth/internal/repository"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
 )
 
@@ -658,5 +661,70 @@ func TestOIDCService_ConsentIdentity(t *testing.T) {
 				assert.Equal(t, "openid", original.Scope)
 			}
 		})
+	}
+}
+
+func TestOIDCService_CleanupLoopSurvivesStoreError(t *testing.T) {
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	factory := newTestStoreFactory(t)
+
+	store, err := factory.ProvideStore()
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	expired := time.Now().Add(-time.Hour).Unix()
+
+	_, err = store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
+		Sub:                   "expired-sub",
+		AccessTokenHash:       "expired-access-hash",
+		RefreshTokenHash:      "expired-refresh-hash",
+		Scope:                 "openid",
+		ClientID:              "some-client-id",
+		TokenExpiresAt:        expired,
+		RefreshTokenExpiresAt: expired,
+		UserinfoJson:          "{}",
+	})
+	require.NoError(t, err)
+
+	svc := &OIDCService{log: log}
+
+	var calls atomic.Int32
+
+	provideStore := func() (repository.Store, error) {
+		if calls.Add(1) == 1 {
+			return nil, errors.New("transient store failure")
+		}
+
+		return factory.ProvideStore()
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		svc.cleanupLoop(runCtx, provideStore, 10*time.Millisecond)
+	}()
+
+	// The first tick fails to provide a store. The loop must survive it
+	// and still delete the expired session on a later tick.
+	require.Eventually(t, func() bool {
+		_, err := store.GetOIDCSessionBySub(context.Background(), "expired-sub")
+		return errors.Is(err, repository.ErrNotFound)
+	}, 5*time.Second, 10*time.Millisecond)
+
+	assert.GreaterOrEqual(t, calls.Load(), int32(2))
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cleanup loop did not stop after context cancellation")
 	}
 }
