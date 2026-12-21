@@ -25,22 +25,23 @@ type WebfingerResponse struct {
 }
 
 type OpenIDConnectConfiguration struct {
-	Issuer                                 string   `json:"issuer"`
-	AuthorizationEndpoint                  string   `json:"authorization_endpoint"`
-	TokenEndpoint                          string   `json:"token_endpoint"`
-	UserinfoEndpoint                       string   `json:"userinfo_endpoint"`
-	EndSessionEndpoint                     string   `json:"end_session_endpoint"`
-	JwksUri                                string   `json:"jwks_uri"`
-	ScopesSupported                        []string `json:"scopes_supported"`
-	ResponseTypesSupported                 []string `json:"response_types_supported"`
-	GrantTypesSupported                    []string `json:"grant_types_supported"`
-	SubjectTypesSupported                  []string `json:"subject_types_supported"`
-	IDTokenSigningAlgValuesSupported       []string `json:"id_token_signing_alg_values_supported"`
-	TokenEndpointAuthMethodsSupported      []string `json:"token_endpoint_auth_methods_supported"`
-	ClaimsSupported                        []string `json:"claims_supported"`
-	ServiceDocumentation                   string   `json:"service_documentation"`
-	RequestParameterSupported              bool     `json:"request_parameter_supported"`
-	RequestObjectSigningAlgValuesSupported []string `json:"request_object_signing_alg_values_supported"`
+	Issuer                                   string   `json:"issuer"`
+	AuthorizationEndpoint                    string   `json:"authorization_endpoint"`
+	TokenEndpoint                            string   `json:"token_endpoint"`
+	UserinfoEndpoint                         string   `json:"userinfo_endpoint"`
+	EndSessionEndpoint                       string   `json:"end_session_endpoint"`
+	JwksUri                                  string   `json:"jwks_uri"`
+	ScopesSupported                          []string `json:"scopes_supported"`
+	ResponseTypesSupported                   []string `json:"response_types_supported"`
+	GrantTypesSupported                      []string `json:"grant_types_supported"`
+	SubjectTypesSupported                    []string `json:"subject_types_supported"`
+	IDTokenSigningAlgValuesSupported         []string `json:"id_token_signing_alg_values_supported"`
+	UserinfoSignedResponseAlgValuesSupported []string `json:"userinfo_signed_response_alg_values_supported"`
+	TokenEndpointAuthMethodsSupported        []string `json:"token_endpoint_auth_methods_supported"`
+	ClaimsSupported                          []string `json:"claims_supported"`
+	ServiceDocumentation                     string   `json:"service_documentation"`
+	RequestParameterSupported                bool     `json:"request_parameter_supported"`
+	RequestObjectSigningAlgValuesSupported   []string `json:"request_object_signing_alg_values_supported"`
 }
 
 type WellKnownController struct {
@@ -77,22 +78,23 @@ func (controller *WellKnownController) OpenIDConnectConfiguration(c *gin.Context
 
 	issuer := controller.oidc.GetIssuer()
 	c.JSON(200, OpenIDConnectConfiguration{
-		Issuer:                                 issuer,
-		AuthorizationEndpoint:                  fmt.Sprintf("%s/authorize", issuer),
-		TokenEndpoint:                          fmt.Sprintf("%s/api/oidc/token", issuer),
-		UserinfoEndpoint:                       fmt.Sprintf("%s/api/oidc/userinfo", issuer),
-		JwksUri:                                fmt.Sprintf("%s/.well-known/jwks.json", issuer),
-		EndSessionEndpoint:                     fmt.Sprintf("%s/api/oidc/end-session", issuer),
-		ScopesSupported:                        service.SupportedScopes,
-		ResponseTypesSupported:                 service.SupportedResponseTypes,
-		GrantTypesSupported:                    service.SupportedGrantTypes,
-		SubjectTypesSupported:                  []string{"pairwise"},
-		IDTokenSigningAlgValuesSupported:       []string{"RS256"},
-		TokenEndpointAuthMethodsSupported:      []string{"client_secret_basic", "client_secret_post"},
-		ClaimsSupported:                        []string{"sub", "updated_at", "name", "preferred_username", "email", "email_verified", "groups", "phone_number", "phone_number_verified", "address", "given_name", "family_name", "middle_name", "nickname", "profile", "picture", "website", "gender", "birthdate", "zoneinfo", "locale"},
-		ServiceDocumentation:                   "https://tinyauth.app/docs/guides/oidc",
-		RequestParameterSupported:              true,
-		RequestObjectSigningAlgValuesSupported: []string{"none"},
+		Issuer:                                   issuer,
+		AuthorizationEndpoint:                    fmt.Sprintf("%s/authorize", issuer),
+		TokenEndpoint:                            fmt.Sprintf("%s/api/oidc/token", issuer),
+		UserinfoEndpoint:                         fmt.Sprintf("%s/api/oidc/userinfo", issuer),
+		JwksUri:                                  fmt.Sprintf("%s/.well-known/jwks.json", issuer),
+		EndSessionEndpoint:                       fmt.Sprintf("%s/api/oidc/end-session", issuer),
+		ScopesSupported:                          service.SupportedScopes,
+		ResponseTypesSupported:                   service.SupportedResponseTypes,
+		GrantTypesSupported:                      service.SupportedGrantTypes,
+		SubjectTypesSupported:                    []string{"pairwise"},
+		IDTokenSigningAlgValuesSupported:         []string{"RS256"},
+		UserinfoSignedResponseAlgValuesSupported: []string{"none"},
+		TokenEndpointAuthMethodsSupported:        []string{"client_secret_basic", "client_secret_post"},
+		ClaimsSupported:                          []string{"sub", "updated_at", "name", "preferred_username", "email", "email_verified", "groups", "phone_number", "phone_number_verified", "address", "given_name", "family_name", "middle_name", "nickname", "profile", "picture", "website", "gender", "birthdate", "zoneinfo", "locale"},
+		ServiceDocumentation:                     "https://tinyauth.app/docs/guides/oidc",
+		RequestParameterSupported:                true,
+		RequestObjectSigningAlgValuesSupported:   []string{"none"},
 	})
 }
 
