@@ -222,7 +222,7 @@ type UIConfig struct {
 type LDAPConfig struct {
 	Address           string `description:"LDAP server address." yaml:"address,omitempty"`
 	BindDN            string `description:"Bind DN for LDAP authentication." yaml:"bindDn,omitempty"`
-	BindPassword      string `description:"Bind password for LDAP authentication." yaml:"bindPassword,omitempty"`
+	BindPassword      string `description:"Bind password for LDAP authentication." yaml:"bindPassword,omitempty" secret:"true"`
 	BindPasswordFile  string `description:"Path to the Bind password." yaml:"bindPasswordFile,omitempty"`
 	BaseDN            string `description:"Base DN for LDAP searches." yaml:"baseDn,omitempty"`
 	Insecure          bool   `description:"Allow insecure LDAP connections." yaml:"insecure,omitempty"`
@@ -257,7 +257,7 @@ type ExperimentalConfig struct {
 
 type TailscaleConfig struct {
 	Enabled       bool   `description:"Enable Tailscale integration." yaml:"enabled,omitempty"`
-	APIToken      string `description:"Tailscale API token." yaml:"apiToken,omitempty"`
+	APIToken      string `description:"Tailscale API token." yaml:"apiToken,omitempty" secret:"true"`
 	APITokenFile  string `description:"Path to the file containing the Tailscale API token." yaml:"apiTokenFile,omitempty"`
 	Tailnet       string `description:"Tailnet name." yaml:"tailnet,omitempty"`
 	CacheDuration int    `description:"Cache duration for Tailscale device and user lists in seconds." yaml:"cacheDuration,omitempty"`
@@ -267,7 +267,7 @@ type TailscaleConfig struct {
 
 type OAuthServiceConfig struct {
 	ClientID         string                `description:"OAuth client ID." yaml:"clientId,omitempty"`
-	ClientSecret     string                `description:"OAuth client secret." yaml:"clientSecret,omitempty"`
+	ClientSecret     string                `description:"OAuth client secret." yaml:"clientSecret,omitempty" secret:"true"`
 	ClientSecretFile string                `description:"Path to the file containing the OAuth client secret." yaml:"clientSecretFile,omitempty"`
 	Whitelist        []string              `description:"Comma-separated list of allowed OAuth domains for this provider." yaml:"whitelist,omitempty"`
 	WhitelistFile    string                `description:"Path to the OAuth whitelist file for this provider." yaml:"whitelistFile,omitempty"`
@@ -293,7 +293,7 @@ type OAuthServiceClaimsMap struct {
 type OIDCClientConfig struct {
 	ID                            string   `description:"OIDC client ID." yaml:"-" tinyauth:"-"`
 	ClientID                      string   `description:"OIDC client ID." yaml:"clientId,omitempty"`
-	ClientSecret                  string   `description:"OIDC client secret." yaml:"clientSecret,omitempty"`
+	ClientSecret                  string   `description:"OIDC client secret." yaml:"clientSecret,omitempty" secret:"true"`
 	ClientSecretFile              string   `description:"Path to the file containing the OIDC client secret." yaml:"clientSecretFile,omitempty"`
 	TrustedRedirectURIs           []string `description:"List of trusted redirect URIs." yaml:"trustedRedirectUris,omitempty"`
 	TrustedPostLogoutRedirectURIs []string `description:"List of trusted post logout redirect URIs." yaml:"trustedPostLogoutRedirectUris,omitempty"`
@@ -352,7 +352,7 @@ type AppResponse struct {
 
 type AppBasicAuth struct {
 	Username     string `description:"Basic auth username." yaml:"username,omitempty"`
-	Password     string `description:"Basic auth password." yaml:"password,omitempty"`
+	Password     string `description:"Basic auth password." yaml:"password,omitempty" secret:"true"`
 	PasswordFile string `description:"Path to the file containing the basic auth password." yaml:"passwordFile,omitempty"`
 }
 

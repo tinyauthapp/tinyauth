@@ -19,7 +19,7 @@ func configCmd(tconfig *model.Config, loaders []cli.ResourceLoader) *cli.Command
 
 			fmt.Fprint(&buf, "Your current configuration in YAML is:\n\n")
 
-			err := renderYamlToBuf(&buf, tconfig)
+			err := renderYamlToBuf(&buf, tconfig.Redacted())
 
 			if err != nil {
 				return fmt.Errorf("failed to render yaml config: %w", err)
