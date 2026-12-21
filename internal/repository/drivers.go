@@ -75,8 +75,40 @@ func SetupSQLite(databasePath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to migrate database: %w", err)
 	}
 
+	if err := restrictSQLitePermissions(databasePath); err != nil {
+		return nil, err
+	}
+
 	cleanup = false
 	return db, nil
+}
+
+// restrictSQLitePermissions limits the database file to the owner (0600),
+// matching how the OIDC private key is stored. The database holds password
+// hashes, TOTP secrets and sessions, so it must not be left at the
+// umask-default mode on shared hosts. The -wal and -shm sidecars are
+// restricted too when they exist; SQLite recreates them with the process
+// umask if they are deleted while running, but SetupSQLite runs on every
+// startup so the restriction is reapplied on each start. In-memory
+// databases have no file on disk and are skipped.
+func restrictSQLitePermissions(databasePath string) error {
+	filePath, _, _ := strings.Cut(databasePath, "?")
+	filePath = strings.TrimPrefix(filePath, "file:")
+
+	if filePath == "" || filePath == ":memory:" || strings.Contains(databasePath, "mode=memory") {
+		return nil
+	}
+
+	for _, path := range []string{filePath, filePath + "-wal", filePath + "-shm"} {
+		if err := os.Chmod(path, 0600); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("failed to restrict permissions of database file %s: %w", path, err)
+		}
+	}
+
+	return nil
 }
 
 func SetupPostgres(databaseURL string) (*sql.DB, error) {
