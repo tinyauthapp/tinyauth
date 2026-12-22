@@ -36,7 +36,7 @@ type Scope = {
 };
 
 const skipConsentResponseSchema = z.object({
-  skipConsent: z.boolean(),
+  skip_consent: z.boolean(),
 })
 
 const scopeMapIconProps = {
@@ -139,11 +139,11 @@ export const AuthorizePage = () => {
     const checkSkipConsent = async () => {
       try {
         const res = await api.get("oidc/skip-consent", {
-          params: { oidc_ticket: screenParams.oidc_ticket ?? "" },
+          params: { morfo_ticket: screenParams.oidc_ticket ?? "" },
           signal: controller.signal,
         });
         const parsed = skipConsentResponseSchema.safeParse(res.data);
-        if (!active || !parsed.success || !parsed.data.skipConsent) return;
+        if (!active || !parsed.success || !parsed.data.skip_consent) return;
         setAutoAuthorize(true);
         authorizeMutate();
       } catch {
@@ -153,7 +153,7 @@ export const AuthorizePage = () => {
       }
     };
 
-    checkSkipConsent();
+    checkSkipConsent().then();
 
     return () => {
       active = false;

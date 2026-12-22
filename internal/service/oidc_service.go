@@ -32,7 +32,7 @@ type authorizeScreenParams struct {
 	Scope    string `url:"oidc_scope"`
 	Ticket   string `url:"oidc_ticket"`
 	Name     string `url:"oidc_name"`
-	Prompt   string `url:"oidc_prompt"`
+	Prompt   string `url:"oidc_prompt,omitempty"`
 	LoginFor string `url:"login_for"`
 }
 
@@ -138,8 +138,9 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 			Path: i.Config.OIDC.PublicKeyPath,
 		},
 
-		TokenExpiry: time.Duration(i.Config.Auth.SessionExpiry) * time.Second,
-		Clients:     clients,
+		TokenExpiry:       time.Duration(i.Config.Auth.SessionExpiry) * time.Second,
+		UserInfoInIDToken: i.Config.OIDC.UserInfoInIDToken,
+		Clients:           clients,
 
 		Discovery: morfo.Discovery{
 			AuthorizationPath:    "/authorize",
@@ -184,11 +185,11 @@ func (service *OIDCService) Routes(main *gin.RouterGroup, group *gin.RouterGroup
 	main.GET("/authorize", service.wrapHandler(service.morfo.BeginAuthorizationHandler))
 
 	main.GET("/.well-known/openid-configuration", service.wrapHandler(service.morfo.DiscoveryHandler))
-	main.GET("/.well-known/jwks.json", service.wrapHandler(service.morfo.DiscoveryHandler))
+	main.GET("/.well-known/jwks.json", service.wrapHandler(service.morfo.JWKSHandler))
 
 	oidc := group.Group("/oidc")
 	oidc.POST("/authorize-complete", service.wrapHandler(service.morfo.CompleteAuthorizationHandler))
-	oidc.POST("/skip-consent", service.wrapHandler(service.morfo.ConsentStatusHandler))
+	oidc.GET("/skip-consent", service.wrapHandler(service.morfo.ConsentStatusHandler))
 	oidc.POST("/token", service.wrapHandler(service.morfo.TokenHandler))
 	oidc.POST("/userinfo", service.wrapHandler(service.morfo.UserInfoHandler))
 	oidc.GET("/userinfo", service.wrapHandler(service.morfo.UserInfoHandler))
@@ -270,24 +271,22 @@ func (service *OIDCService) logout(w http.ResponseWriter, r *http.Request, l mor
 }
 
 func (service *OIDCService) userInfo(r *http.Request) (morfo.UserInformation, error) {
-	val := r.Context().Value("userContext")
-
-	typ, ok := val.(*model.UserContext)
+	val, ok := model.GetRequestValue[*model.UserContext](r, model.UserContextKey)
 	if !ok {
 		return morfo.UserInformation{
 			Authenticated: false,
 		}, nil
 	}
 
-	if typ.IsBasicAuth() {
+	if val.IsBasicAuth() {
 		return morfo.UserInformation{}, errors.New("cannot use basic auth for oidc")
 	}
 
 	return morfo.UserInformation{
-		Authenticated: typ.Authenticated,
-		AuthTime:      &typ.AuthTime,
-		UserID:        typ.Meta.IdentityUUID,
-		Claims:        service.claimsFromContext(typ),
+		Authenticated: val.Authenticated,
+		AuthTime:      &val.AuthTime,
+		UserID:        val.Meta.IdentityUUID,
+		Claims:        service.claimsFromContext(val),
 	}, nil
 }
 
@@ -295,6 +294,7 @@ func (service *OIDCService) claimsFromContext(uc *model.UserContext) morfo.UserI
 	claims := morfo.UserInfoClaims{
 		Name:              uc.GetName(),
 		Email:             uc.GetEmail(),
+		EmailVerified:     true,
 		PreferredUsername: uc.GetUsername(),
 	}
 
@@ -313,6 +313,7 @@ func (service *OIDCService) claimsFromContext(uc *model.UserContext) morfo.UserI
 		claims.ZoneInfo = attrs.Zoneinfo
 		claims.Locale = attrs.Locale
 		claims.PhoneNumber = attrs.PhoneNumber
+		claims.PhoneNumberVerified = attrs.PhoneNumber != ""
 
 		claims.Address.Formatted = attrs.Address.Formatted
 		claims.Address.StreetAddress = attrs.Address.StreetAddress
@@ -320,6 +321,14 @@ func (service *OIDCService) claimsFromContext(uc *model.UserContext) morfo.UserI
 		claims.Address.Region = attrs.Address.Region
 		claims.Address.PostalCode = attrs.Address.PostalCode
 		claims.Address.Country = attrs.Address.Country
+
+		if attrs.Email != "" {
+			claims.Email = attrs.Email
+		}
+
+		if attrs.Name != "" {
+			claims.Name = attrs.Name
+		}
 	}
 
 	// Pass through groups from upstream identity providers.
@@ -352,6 +361,7 @@ func (service *OIDCService) generateSub(opts morfo.SubOptions) (string, error) {
 
 	subject := base64.RawURLEncoding.EncodeToString(hasher.Sum(nil))
 
+	service.log.App.Warn().Msgf("Generated sub subject: %s", subject)
 	return subject, nil
 }
 
@@ -446,6 +456,9 @@ func (m *morfoDatabaseWrapper) GetConsent(ctx context.Context, params morfo.Data
 		ClientID:     params.ClientID,
 	})
 	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return morfo.DatabaseConsentEntry{}, morfo.StorageErrorNotFound
+		}
 		return morfo.DatabaseConsentEntry{}, fmt.Errorf("could not get oidc consent entry: %w", err)
 	}
 
@@ -580,6 +593,9 @@ func (m *morfoDatabaseWrapper) GetSessionByRefreshToken(ctx context.Context, ref
 
 	entry, err := store.GetOIDCSessionByRefreshToken(ctx, refreshToken)
 	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return morfo.DatabaseSessionEntry{}, morfo.StorageErrorNotFound
+		}
 		return morfo.DatabaseSessionEntry{}, fmt.Errorf("could not get oidc session: %w", err)
 	}
 
@@ -605,6 +621,9 @@ func (m *morfoDatabaseWrapper) GetSessionByAccessToken(ctx context.Context, acce
 
 	entry, err := store.GetOIDCSessionByAccessToken(ctx, accessToken)
 	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return morfo.DatabaseSessionEntry{}, morfo.StorageErrorNotFound
+		}
 		return morfo.DatabaseSessionEntry{}, fmt.Errorf("could not get oidc session: %w", err)
 	}
 

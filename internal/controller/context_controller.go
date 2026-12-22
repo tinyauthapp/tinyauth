@@ -158,7 +158,7 @@ func (controller *ContextController) userContextHandler(c *gin.Context) {
 func (controller *ContextController) appContextHandler(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 
-	token, err := controller.csrf.Token(c)
+	token, err := controller.csrf.Token(c.Request)
 
 	if err != nil {
 		controller.log.App.Error().Err(err).Msg("Failed to get CSRF token")

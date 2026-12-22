@@ -31,13 +31,11 @@ func TestUserController(t *testing.T) {
 		Authenticated: false,
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
-			BaseContext: model.BaseContext{
-				ProviderUserID: "local:totpuser",
-				Username:       "totpuser",
-				Name:           "Totpuser",
-				Email:          "totpuser@example.com",
-			},
-			TOTPPending: true,
+			ProviderUserID: "local:totpuser",
+			Username:       "totpuser",
+			Name:           "Totpuser",
+			Email:          "totpuser@example.com",
+			TOTPPending:    true,
 		},
 	}
 
@@ -45,13 +43,12 @@ func TestUserController(t *testing.T) {
 		Authenticated: false,
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
-			BaseContext: model.BaseContext{
-				ProviderUserID: "local:attrtotpuser",
-				Username:       "attrtotpuser",
-				Name:           "Bob Jones",
-				Email:          "bob@example.com",
-			},
-			TOTPPending: true,
+
+			ProviderUserID: "local:attrtotpuser",
+			Username:       "attrtotpuser",
+			Name:           "Bob Jones",
+			Email:          "bob@example.com",
+			TOTPPending:    true,
 		},
 	}
 
@@ -59,12 +56,10 @@ func TestUserController(t *testing.T) {
 		Authenticated: true,
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
-			BaseContext: model.BaseContext{
-				ProviderUserID: "local:testuser",
-				Username:       "testuser",
-				Name:           "Test User",
-				Email:          "testuser@example.com",
-			},
+			ProviderUserID: "local:testuser",
+			Username:       "testuser",
+			Name:           "Test User",
+			Email:          "testuser@example.com",
 		},
 	}
 
@@ -72,12 +67,10 @@ func TestUserController(t *testing.T) {
 		Authenticated: true,
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
-			BaseContext: model.BaseContext{
-				ProviderUserID: "local:idontexist",
-				Username:       "idontexist",
-				Name:           "I don't exist",
-				Email:          "idontexist@example.com",
-			},
+			ProviderUserID: "local:idontexist",
+			Username:       "idontexist",
+			Name:           "I don't exist",
+			Email:          "idontexist@example.com",
 		},
 	}
 
@@ -570,9 +563,9 @@ func TestUserController(t *testing.T) {
 				args.sessionUUID = &sess.UUID
 				args.identityUUID = &ident.UUID
 
-				router.Use(func(ctx *gin.Context) {
-					ctx.Set("context", tc.ctx)
-					ctx.Next()
+				router.Use(func(c *gin.Context) {
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, tc.ctx)
+					c.Next()
 				})
 			}
 
@@ -651,7 +644,7 @@ func TestUserController_TOTPLinkedIdentity(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Set("context", user)
+		c.Request = model.SetRequestValue(c.Request, model.UserContextKey, user)
 	})
 
 	NewUserController(UserControllerInput{

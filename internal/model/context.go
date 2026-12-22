@@ -1,16 +1,37 @@
 package model
 
 import (
+	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
+// These shouldn't normally be here but, they can't go
+// in utils because of cyclic imports
+
+func SetRequestValue(r *http.Request, key any, value any) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), key, value))
+}
+
+func GetRequestValue[V any](r *http.Request, key any) (V, bool) {
+	val, ok := r.Context().Value(key).(V)
+	return val, ok
+}
+
 var (
 	ErrUserContextNotFound = errors.New("user context not found")
 	ErrCSRFContextNotFound = errors.New("csrf context not found")
+)
+
+type ContextKey string
+
+const (
+	UserContextKey ContextKey = "userContext"
+	CSRFContextKey ContextKey = "csrfContext"
 )
 
 type ProviderType int
@@ -129,23 +150,25 @@ func (c *UserContext) IsTailscale() bool {
 	return c.Provider == ProviderTailscale && c.Tailscale != nil
 }
 
-func (c *UserContext) NewFromGin(ctx *gin.Context) (*UserContext, error) {
-	userContextValue := ctx.Request.Context().Value("userContext")
+func (c *UserContext) NewFromGin(g *gin.Context) (*UserContext, error) {
+	return c.NewFromRequest(g.Request)
+}
 
-	userContext, ok := userContextValue.(*UserContext)
+func (c *UserContext) NewFromRequest(r *http.Request) (*UserContext, error) {
+	ctx, ok := GetRequestValue[*UserContext](r, UserContextKey)
 
-	if !ok || userContext == nil {
+	if !ok {
 		return nil, ErrUserContextNotFound
 	}
 
-	if userContext.LDAP == nil &&
-		userContext.Local == nil &&
-		userContext.OAuth == nil &&
-		userContext.Tailscale == nil {
+	if ctx.LDAP == nil &&
+		ctx.Local == nil &&
+		ctx.OAuth == nil &&
+		ctx.Tailscale == nil {
 		return nil, errors.New("incomplete user context")
 	}
 
-	*c = *userContext
+	*c = *ctx
 	return c, nil
 }
 
@@ -318,15 +341,17 @@ func (c *UserContext) TailscaleNodeName() string {
 	return ""
 }
 
-func (c *CSRFContext) NewFromGin(ctx *gin.Context) (*CSRFContext, error) {
-	csrfContextValue := ctx.Request.Context().Value("csrfContext")
+func (c *CSRFContext) NewFromGin(g *gin.Context) (*CSRFContext, error) {
+	return c.NewFromRequest(g.Request)
+}
 
-	csrfContext, ok := csrfContextValue.(*CSRFContext)
+func (c *CSRFContext) NewFromRequest(r *http.Request) (*CSRFContext, error) {
+	ctx, ok := GetRequestValue[*CSRFContext](r, CSRFContextKey)
 
-	if !ok || csrfContext == nil {
+	if !ok {
 		return nil, ErrCSRFContextNotFound
 	}
 
-	*c = *csrfContext
+	*c = *ctx
 	return c, nil
 }

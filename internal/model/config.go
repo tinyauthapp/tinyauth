@@ -87,9 +87,10 @@ func NewDefaultConfiguration(runtimeEnv RuntimeEnv) *Config {
 			},
 		},
 		OIDC: OIDCConfig{
-			LegacySubEnabled: true,
-			PrivateKeyPath:   "./tinyauth_oidc_key",
-			PublicKeyPath:    "./tinyauth_oidc_key.pub",
+			LegacySubEnabled:  true,
+			UserInfoInIDToken: true,
+			PrivateKeyPath:    "./tinyauth_oidc_key",
+			PublicKeyPath:     "./tinyauth_oidc_key.pub",
 		},
 		Tailscale: TailscaleConfig{
 			CacheDuration: int(time.Duration(5 * time.Minute).Seconds()),
@@ -205,10 +206,11 @@ type OAuthConfig struct {
 }
 
 type OIDCConfig struct {
-	LegacySubEnabled bool                        `description:"Enable legacy username-based OIDC subject identifiers for backwards compatibility." yaml:"legacySubEnabled,omitempty"`
-	PrivateKeyPath   string                      `description:"Path to the private key file, including file name." yaml:"privateKeyPath,omitempty"`
-	PublicKeyPath    string                      `description:"Path to the public key file, including file name." yaml:"publicKeyPath,omitempty"`
-	Clients          map[string]OIDCClientConfig `description:"OIDC clients configuration." yaml:"clients,omitempty"`
+	LegacySubEnabled  bool                        `description:"Enable legacy username-based OIDC subject identifiers for backwards compatibility." yaml:"legacySubEnabled,omitempty"`
+	UserInfoInIDToken bool                        `description:"Enable user info in id_token." yaml:"userInfoInIDToken,omitempty"`
+	PrivateKeyPath    string                      `description:"Path to the private key file, including file name." yaml:"privateKeyPath,omitempty"`
+	PublicKeyPath     string                      `description:"Path to the public key file, including file name." yaml:"publicKeyPath,omitempty"`
+	Clients           map[string]OIDCClientConfig `description:"OIDC clients configuration." yaml:"clients,omitempty"`
 }
 
 type UIConfig struct {

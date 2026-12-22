@@ -321,14 +321,6 @@ github.com/stretchr/testify v1.8.4/go.mod h1:sz/lmYIOXD/1dqDmKjjqLyZ2RngseejIcXl
 github.com/stretchr/testify v1.10.0/go.mod h1:r2ic/lqez/lEtzL7wO/rwa5dbSLXVDPFyf8C91i36aY=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/tinyauthapp/morfo v0.0.0-20261218183513-41e31b9468b5 h1:g+2pT/0RhP60SoxPE1O1sAeLgXWc8uzEoZFT20QRbC4=
-github.com/tinyauthapp/morfo v0.0.0-20261218183513-41e31b9468b5/go.mod h1:GBl/p3kZn/5ASTBSvmclEGdf9/n+rPNcKaNoMcOSK9c=
-github.com/tinyauthapp/morfo v0.0.0-20261218210819-21bdd77d942d h1:wbVRbqBZzsKKZ/+q1a5v94iBASeh2UKyKQOphXDvsWg=
-github.com/tinyauthapp/morfo v0.0.0-20261218210819-21bdd77d942d/go.mod h1:GBl/p3kZn/5ASTBSvmclEGdf9/n+rPNcKaNoMcOSK9c=
-github.com/tinyauthapp/morfo v0.0.0-20261219173514-2c06d9267b43 h1:tIiOFAmkvVDv3f/2kRQ93keYmCQVdBGWPIY0/xlGI0I=
-github.com/tinyauthapp/morfo v0.0.0-20261219173514-2c06d9267b43/go.mod h1:GBl/p3kZn/5ASTBSvmclEGdf9/n+rPNcKaNoMcOSK9c=
-github.com/tinyauthapp/morfo v0.0.0-20261219174415-c785c120a096 h1:Wy57Yeob+RZfwiBMFVsKMxBGQrWNCKOgwMSQPnAuL78=
-github.com/tinyauthapp/morfo v0.0.0-20261219174415-c785c120a096/go.mod h1:GBl/p3kZn/5ASTBSvmclEGdf9/n+rPNcKaNoMcOSK9c=
 github.com/tinyauthapp/paerser v0.0.0-20260410140347-85c3740d6298 h1:EYSb5jv8ZL/0/NVFZtY7Ejplk0QG5+3lrdL3mSrjFZQ=
 github.com/tinyauthapp/paerser v0.0.0-20260410140347-85c3740d6298/go.mod h1:TlUDoCF66hMqFZqoBym9bUdJ0bKAWYMir6hLJeYN5z0=
 github.com/twitchyliquid64/golang-asm v0.15.1 h1:SU5vSMR7hnwNxj24w34ZyCi/FmDZTkS4MhqMhdFk5YI=

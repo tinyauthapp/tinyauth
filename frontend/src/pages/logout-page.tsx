@@ -1,13 +1,40 @@
-import {Button} from "@/components/ui/button";
-import {Card, CardDescription, CardFooter, CardHeader, CardTitle,} from "@/components/ui/card";
-import {useUserContext} from "@/context/user-context";
-import {useMutation} from "@tanstack/react-query";
-import {type ReactNode, useEffect, useRef} from "react";
-import {Trans, useTranslation} from "react-i18next";
-import {Navigate, useLocation, useNavigate} from "react-router";
-import {toast} from "sonner";
-import {searchParamsFromObject, useScreenParams,} from "@/lib/hooks/screen-params";
-import {useApi} from "@/lib/hooks/api";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { useUserContext } from "@/context/user-context";
+import { useMutation } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useRef } from "react";
+import { Trans, useTranslation } from "react-i18next";
+import { Navigate, useLocation, useNavigate } from "react-router";
+import { toast } from "sonner";
+import {
+  searchParamsFromObject,
+  useScreenParams,
+} from "@/lib/hooks/screen-params";
+import { useApi } from "@/lib/hooks/api";
+import { ChevronRight } from "lucide-react";
+
+function getLogoutDetailsKey(reason?: string | null) {
+  switch (reason) {
+    case "no_client":
+      return "logoutOidcNoClientSubtitle";
+    case "plru_not_trusted":
+      return "logoutOidcUntrustedRedirectSubtitle";
+    case "plru_invalid":
+      return "logoutOidcInvalidRedirectSubtitle";
+    case "no_info":
+      return "logoutOidcNoInfoSubtitle";
+    case "oidc":
+      return "logoutOidcSubtitle";
+    default:
+      return undefined;
+  }
+}
 
 export const LogoutPage = () => {
   const { auth } = useUserContext();
@@ -16,37 +43,33 @@ export const LogoutPage = () => {
   const navigate = useNavigate();
 
   const { logout_reason, ...loginParams } = useScreenParams(
-    new URLSearchParams(search),
+      new URLSearchParams(search),
   );
+
   const params = searchParamsFromObject(loginParams).toString();
   const loginUrl = `/login${params ? `?${params}` : ""}`;
   const { mutate, isPending, isSuccess } = useLogout(loginUrl);
+
+  const detailsKey = getLogoutDetailsKey(logout_reason);
 
   if (!auth.authenticated) {
     return <Navigate to={loginUrl} replace />;
   }
 
-  if (logout_reason === "oidc") {
-    return (
-      <LogoutCard
-        title={t("logoutOidcTitle")}
-        isPending={isPending || isSuccess}
-        onLogout={mutate}
-        onCancel={() => navigate("/", { replace: true })}
-      >
-        {t("logoutOidcSubtitle")}
-      </LogoutCard>
-    );
-  }
-
   return (
-    <LogoutCard
-      title={t("logoutTitle")}
-      isPending={isPending || isSuccess}
-      onLogout={mutate}
-    >
-      <LogoutDescription />
-    </LogoutCard>
+      <LogoutCard
+          title={t("logoutTitle")}
+          isPending={isPending || isSuccess}
+          onLogout={() => mutate()}
+          onCancel={
+            detailsKey
+                ? () => navigate("/", { replace: true })
+                : undefined
+          }
+          details={detailsKey ? t(detailsKey) : undefined}
+      >
+        <LogoutDescription />
+      </LogoutCard>
   );
 };
 
@@ -88,66 +111,91 @@ function useLogout(loginUrl: string) {
 interface LogoutCardProps {
   title: string;
   children: ReactNode;
+  details?: ReactNode;
   isPending?: boolean;
   onLogout?: () => void;
   onCancel?: () => void;
 }
 
 function LogoutCard({
-  title,
-  children,
-  isPending = false,
-  onLogout,
-  onCancel,
-}: LogoutCardProps) {
+                      title,
+                      children,
+                      details,
+                      isPending = false,
+                      onLogout,
+                      onCancel,
+                    }: LogoutCardProps) {
   const { t } = useTranslation();
 
   return (
-    <Card aria-live="polite">
-      <CardHeader className="gap-1.5">
-        <CardTitle className="text-xl">{title}</CardTitle>
-        <CardDescription>{children}</CardDescription>
-      </CardHeader>
-      {onLogout && (
-        <CardFooter className="flex flex-col items-stretch gap-3">
-          <Button
-            variant="destructive"
-            loading={isPending}
-            onClick={onLogout}
-          >
-            {t("logoutTitle")}
-          </Button>
-          {onCancel && (
-            <Button variant="outline" disabled={isPending} onClick={onCancel}>
-              {t("cancelTitle")}
-            </Button>
+      <Card aria-live="polite">
+        <CardHeader className="gap-1.5">
+          <CardTitle className="text-xl">{title}</CardTitle>
+
+          <CardDescription>{children}</CardDescription>
+
+          {details && (
+              <details className="group mt-2 text-muted-foreground">
+                <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 text-xs font-medium [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                      className="size-3.5 transition-transform group-open:rotate-90"
+                      aria-hidden="true"
+                  />
+                  {t("logoutDetailsTitle")}
+                </summary>
+                <p className="ml-1.5 mt-2 border-l pl-3 text-xs leading-relaxed">
+                  {details}
+                </p>
+              </details>
           )}
-        </CardFooter>
-      )}
-    </Card>
+        </CardHeader>
+
+        {onLogout && (
+            <CardFooter className="flex flex-col items-stretch gap-3">
+              <Button
+                  variant="destructive"
+                  loading={isPending}
+                  onClick={onLogout}
+              >
+                {t("logoutTitle")}
+              </Button>
+
+              {onCancel && (
+                  <Button
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={onCancel}
+                  >
+                    {t("cancelTitle")}
+                  </Button>
+              )}
+            </CardFooter>
+        )}
+      </Card>
   );
 }
 
 function LogoutDescription() {
   const { auth, oauth, tailscale } = useUserContext();
   const { t } = useTranslation();
+
   const subtitle = oauth.active
-    ? "logoutOauthSubtitle"
-    : auth.providerId === "tailscale"
-      ? "logoutTailscaleSubtitle"
-      : "logoutUsernameSubtitle";
+      ? "logoutOauthSubtitle"
+      : auth.providerId === "tailscale"
+          ? "logoutTailscaleSubtitle"
+          : "logoutUsernameSubtitle";
 
   return (
-    <Trans
-      i18nKey={subtitle}
-      t={t}
-      components={{ code: <code /> }}
-      values={{
-        username: oauth.active ? auth.email : auth.username,
-        provider: oauth.displayName,
-        deviceName: tailscale.nodeName,
-      }}
-      shouldUnescape={true}
-    />
+      <Trans
+          i18nKey={subtitle}
+          t={t}
+          components={{ code: <code /> }}
+          values={{
+            username: oauth.active ? auth.email : auth.username,
+            provider: oauth.displayName,
+            deviceName: tailscale.nodeName,
+          }}
+          shouldUnescape={true}
+      />
   );
 }
