@@ -1,5 +1,7 @@
 package repository
 
+import "database/sql"
+
 // Shared model and parameter types for all storage drivers.
 // sqlc-generated driver packages use these via the conversion layer in their store.go.
 
@@ -98,9 +100,9 @@ type OIDCSession struct {
 	SessionID             string
 	Subject               string
 	AccessTokenHash       string
-	RefreshTokenHash      string
+	RefreshTokenHash      sql.NullString
 	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
+	RefreshTokenExpiresAt sql.NullInt64
 	ClientID              string
 	Scope                 string
 	Nonce                 string
@@ -110,9 +112,9 @@ type CreateOIDCSessionParams struct {
 	SessionID             string
 	Subject               string
 	AccessTokenHash       string
-	RefreshTokenHash      string
+	RefreshTokenHash      sql.NullString
 	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
+	RefreshTokenExpiresAt sql.NullInt64
 	Scope                 string
 	ClientID              string
 	Nonce                 string
@@ -121,15 +123,10 @@ type CreateOIDCSessionParams struct {
 
 type UpdateOIDCSessionParams struct {
 	AccessTokenHash       string
-	RefreshTokenHash      string
+	RefreshTokenHash      sql.NullString
 	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
+	RefreshTokenExpiresAt sql.NullInt64
 	SessionID             string
-}
-
-type DeleteExpiredOIDCSessionsParams struct {
-	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
 }
 
 // OIDC Consent

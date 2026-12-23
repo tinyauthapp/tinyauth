@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 )
 
@@ -40,10 +41,10 @@ type Store interface {
 
 	// OIDC
 	CreateOIDCSession(ctx context.Context, arg CreateOIDCSessionParams) (OIDCSession, error)
-	DeleteExpiredOIDCSessions(ctx context.Context, arg DeleteExpiredOIDCSessionsParams) error
+	DeleteExpiredOIDCSessions(ctx context.Context, cutoff int64) error
 	DeleteOIDCSessionBySID(ctx context.Context, sub string) error
 	GetOIDCSessionByAccessToken(ctx context.Context, accessTokenHash string) (OIDCSession, error)
-	GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash string) (OIDCSession, error)
+	GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash sql.NullString) (OIDCSession, error)
 	GetOIDCSessionBySID(ctx context.Context, sub string) (OIDCSession, error)
 	UpdateOIDCSession(ctx context.Context, arg UpdateOIDCSessionParams) (OIDCSession, error)
 
