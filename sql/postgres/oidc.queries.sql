@@ -33,7 +33,8 @@ WHERE "session_id" = $1;
 
 -- name: DeleteExpiredOIDCSessions :exec
 DELETE FROM "oidc_sessions"
-WHERE "access_token_expires_at" < $1 AND "refresh_token_expires_at" < $2;
+WHERE "access_token_expires_at" < sqlc.arg(cutoff)
+  AND ("refresh_token_expires_at" IS NULL OR "refresh_token_expires_at" < sqlc.arg(cutoff));
 
 -- name: UpdateOIDCSession :one
 UPDATE "oidc_sessions" SET

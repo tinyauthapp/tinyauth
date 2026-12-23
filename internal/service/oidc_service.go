@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -538,21 +539,30 @@ func (m *morfoDatabaseWrapper) DeleteSession(ctx context.Context, sid string) er
 	return nil
 }
 
+func nullableRefreshToken(hash string, expiry int64) (sql.NullString, sql.NullInt64) {
+	if hash == "" {
+		return sql.NullString{}, sql.NullInt64{}
+	}
+
+	return sql.NullString{String: hash, Valid: true}, sql.NullInt64{Int64: expiry, Valid: true}
+}
+
 func (m *morfoDatabaseWrapper) CreateSession(ctx context.Context, params morfo.DatabaseSessionEntry) (morfo.DatabaseSessionEntry, error) {
 	store, err := m.storeFactory.ProvideStore()
 	if err != nil {
 		return morfo.DatabaseSessionEntry{}, err
 	}
 
-	_, err = store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
+	refreshHash, refreshExpiry := nullableRefreshToken(params.RefreshTokenHash, params.RefreshTokenExpiry)
+	entry, err := store.CreateOIDCSession(ctx, repository.CreateOIDCSessionParams{
 		SessionID:             params.SessionID,
 		Subject:               params.Subject,
 		AccessTokenHash:       params.AccessTokenHash,
-		RefreshTokenHash:      params.RefreshTokenHash,
+		RefreshTokenHash:      refreshHash,
 		Scope:                 params.Scope,
 		ClientID:              params.ClientID,
 		AccessTokenExpiresAt:  params.AccessTokenExpiry,
-		RefreshTokenExpiresAt: params.RefreshTokenExpiry,
+		RefreshTokenExpiresAt: refreshExpiry,
 		Nonce:                 params.Nonce,
 		UserinfoJson:          params.UserInfoJSON,
 	})
@@ -561,7 +571,7 @@ func (m *morfoDatabaseWrapper) CreateSession(ctx context.Context, params morfo.D
 		return morfo.DatabaseSessionEntry{}, fmt.Errorf("could not create oidc session: %w", err)
 	}
 
-	return params, nil
+	return morfoSessionEntry(entry), nil
 }
 
 func (m *morfoDatabaseWrapper) UpdateSession(ctx context.Context, params morfo.DatabaseUpdateSessionEntryParams) error {
@@ -570,12 +580,13 @@ func (m *morfoDatabaseWrapper) UpdateSession(ctx context.Context, params morfo.D
 		return err
 	}
 
+	refreshHash, refreshExpiry := nullableRefreshToken(params.RefreshTokenHash, params.RefreshTokenExpiry)
 	_, err = store.UpdateOIDCSession(ctx, repository.UpdateOIDCSessionParams{
 		SessionID:             params.SessionID,
 		AccessTokenHash:       params.AccessTokenHash,
-		RefreshTokenHash:      params.RefreshTokenHash,
+		RefreshTokenHash:      refreshHash,
 		AccessTokenExpiresAt:  params.AccessTokenExpiry,
-		RefreshTokenExpiresAt: params.RefreshTokenExpiry,
+		RefreshTokenExpiresAt: refreshExpiry,
 	})
 
 	if err != nil {
@@ -586,12 +597,16 @@ func (m *morfoDatabaseWrapper) UpdateSession(ctx context.Context, params morfo.D
 }
 
 func (m *morfoDatabaseWrapper) GetSessionByRefreshToken(ctx context.Context, refreshToken string) (morfo.DatabaseSessionEntry, error) {
+	if refreshToken == "" {
+		return morfo.DatabaseSessionEntry{}, morfo.StorageErrorNotFound
+	}
+
 	store, err := m.storeFactory.ProvideStore()
 	if err != nil {
 		return morfo.DatabaseSessionEntry{}, err
 	}
 
-	entry, err := store.GetOIDCSessionByRefreshToken(ctx, refreshToken)
+	entry, err := store.GetOIDCSessionByRefreshToken(ctx, sql.NullString{String: refreshToken, Valid: true})
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return morfo.DatabaseSessionEntry{}, morfo.StorageErrorNotFound
@@ -599,18 +614,7 @@ func (m *morfoDatabaseWrapper) GetSessionByRefreshToken(ctx context.Context, ref
 		return morfo.DatabaseSessionEntry{}, fmt.Errorf("could not get oidc session: %w", err)
 	}
 
-	return morfo.DatabaseSessionEntry{
-		SessionID:          entry.SessionID,
-		Subject:            entry.Subject,
-		AccessTokenHash:    entry.AccessTokenHash,
-		RefreshTokenHash:   entry.RefreshTokenHash,
-		AccessTokenExpiry:  entry.AccessTokenExpiresAt,
-		RefreshTokenExpiry: entry.RefreshTokenExpiresAt,
-		ClientID:           entry.ClientID,
-		Scope:              entry.Scope,
-		Nonce:              entry.Nonce,
-		UserInfoJSON:       entry.UserinfoJson,
-	}, nil
+	return morfoSessionEntry(entry), nil
 }
 
 func (m *morfoDatabaseWrapper) GetSessionByAccessToken(ctx context.Context, accessToken string) (morfo.DatabaseSessionEntry, error) {
@@ -627,18 +631,22 @@ func (m *morfoDatabaseWrapper) GetSessionByAccessToken(ctx context.Context, acce
 		return morfo.DatabaseSessionEntry{}, fmt.Errorf("could not get oidc session: %w", err)
 	}
 
+	return morfoSessionEntry(entry), nil
+}
+
+func morfoSessionEntry(entry repository.OIDCSession) morfo.DatabaseSessionEntry {
 	return morfo.DatabaseSessionEntry{
 		SessionID:          entry.SessionID,
 		Subject:            entry.Subject,
 		AccessTokenHash:    entry.AccessTokenHash,
-		RefreshTokenHash:   entry.RefreshTokenHash,
+		RefreshTokenHash:   entry.RefreshTokenHash.String,
 		AccessTokenExpiry:  entry.AccessTokenExpiresAt,
-		RefreshTokenExpiry: entry.RefreshTokenExpiresAt,
+		RefreshTokenExpiry: entry.RefreshTokenExpiresAt.Int64,
 		ClientID:           entry.ClientID,
 		Scope:              entry.Scope,
 		Nonce:              entry.Nonce,
 		UserInfoJSON:       entry.UserinfoJson,
-	}, nil
+	}
 }
 
 func (service *OIDCService) cleanupRoutine(ctx context.Context) {
@@ -660,10 +668,7 @@ func (service *OIDCService) cleanupRoutine(ctx context.Context) {
 				return
 			}
 
-			err = store.DeleteExpiredOIDCSessions(ctx, repository.DeleteExpiredOIDCSessionsParams{
-				AccessTokenExpiresAt:  currentTime,
-				RefreshTokenExpiresAt: currentTime,
-			})
+			err = store.DeleteExpiredOIDCSessions(ctx, currentTime)
 
 			if err != nil {
 				service.log.App.Warn().Err(err).Msg("Failed to delete expired OIDC sessions")
