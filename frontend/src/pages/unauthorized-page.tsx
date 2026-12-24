@@ -6,8 +6,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useApi } from "@/lib/hooks/api";
 import { searchParamsFromObject } from "@/lib/hooks/screen-params";
-import axios from "axios";
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate } from "react-router";
@@ -17,6 +17,7 @@ export const UnauthorizedPage = () => {
   const { search } = useLocation();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const api = useApi();
 
   const [loading, setLoading] = useState(false);
 
@@ -36,7 +37,7 @@ export const UnauthorizedPage = () => {
     // again, so that the user can choose how to sign in.
     if (username && redirectUri) {
       try {
-        await axios.post("/api/user/logout");
+        await api.post("user/logout");
       } catch {
         setLoading(false);
         toast.error(t("logoutFailTitle"), {
