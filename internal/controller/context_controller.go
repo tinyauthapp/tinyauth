@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/tinyauthapp/tinyauth/internal/model"
+	"github.com/tinyauthapp/tinyauth/internal/service"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
 	"go.uber.org/dig"
 
@@ -64,6 +65,7 @@ type ACRApp struct {
 	AppURL            string `json:"appUrl"`
 	CookieDomain      string `json:"cookieDomain"`
 	SubdomainsEnabled bool   `json:"subdomainsEnabled"`
+	CSRF              string `json:"csrf"`
 }
 
 type AppContextResponse struct {
@@ -82,12 +84,14 @@ type ContextControllerInput struct {
 	Config      *model.Config
 	Runtime     *model.RuntimeConfig
 	RouterGroup *gin.RouterGroup `name:"apiRouterGroup"`
+	CSRFService *service.CSRFService
 }
 
 type ContextController struct {
 	log     *logger.Logger
 	config  *model.Config
 	runtime *model.RuntimeConfig
+	csrf    *service.CSRFService
 }
 
 func NewContextController(i ContextControllerInput) *ContextController {
@@ -95,6 +99,7 @@ func NewContextController(i ContextControllerInput) *ContextController {
 		log:     i.Log,
 		config:  i.Config,
 		runtime: i.Runtime,
+		csrf:    i.CSRFService,
 	}
 
 	if !i.Config.UI.WarningsEnabled {
@@ -109,6 +114,8 @@ func NewContextController(i ContextControllerInput) *ContextController {
 }
 
 func (controller *ContextController) userContextHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+
 	context, err := new(model.UserContext).NewFromGin(c)
 
 	if err != nil {
@@ -149,6 +156,19 @@ func (controller *ContextController) userContextHandler(c *gin.Context) {
 }
 
 func (controller *ContextController) appContextHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+
+	token, err := controller.csrf.Token(c)
+
+	if err != nil {
+		controller.log.App.Error().Err(err).Msg("Failed to get CSRF token")
+		c.JSON(500, gin.H{
+			"status":  500,
+			"message": "Internal Server Error",
+		})
+		return
+	}
+
 	c.JSON(200, AppContextResponse{
 		Status:  200,
 		Message: "Success",
@@ -169,6 +189,7 @@ func (controller *ContextController) appContextHandler(c *gin.Context) {
 			AppURL:            controller.runtime.AppURL,
 			CookieDomain:      controller.runtime.CookieDomain,
 			SubdomainsEnabled: controller.config.Auth.SubdomainsEnabled,
+			CSRF:              token,
 		},
 	})
 }

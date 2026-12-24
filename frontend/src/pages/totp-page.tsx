@@ -11,7 +11,6 @@ import {
 import { useUserContext } from "@/context/user-context";
 import { TotpSchema } from "@/schemas/totp-schema";
 import { useMutation } from "@tanstack/react-query";
-import axios from "axios";
 import { useEffect, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation } from "react-router";
@@ -21,9 +20,11 @@ import {
   useScreenParams,
 } from "@/lib/hooks/screen-params";
 import { useLoginFor } from "@/lib/hooks/login-for";
+import { useApi } from "@/lib/hooks/api";
 
 export const TotpPage = () => {
   const { totp, auth } = useUserContext();
+  const api = useApi();
   const { t } = useTranslation();
   const { search } = useLocation();
   const formId = useId();
@@ -45,7 +46,7 @@ export const TotpPage = () => {
   });
 
   const totpMutation = useMutation({
-    mutationFn: (values: TotpSchema) => axios.post("/api/user/totp", values),
+    mutationFn: (values: TotpSchema) => api.post("user/totp", values),
     mutationKey: ["totp"],
     onSuccess: () => {
       toast.success(t("totpSuccessTitle"), {

@@ -11,9 +11,10 @@ CREATE TABLE IF NOT EXISTS "oidc_sessions" (
 );
 
 CREATE TABLE IF NOT EXISTS "oidc_consents" (
-    "username" TEXT NOT NULL,
+    "identity_uuid" TEXT NOT NULL,
     "client_id" TEXT NOT NULL,
     "scope" TEXT NOT NULL,
     "created_at" INTEGER NOT NULL,
-    PRIMARY KEY ("username", "client_id")
+    PRIMARY KEY ("identity_uuid", "client_id"),
+    FOREIGN KEY ("identity_uuid") REFERENCES "identities"("uuid") ON DELETE CASCADE
 );

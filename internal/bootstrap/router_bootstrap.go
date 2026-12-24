@@ -22,6 +22,7 @@ func (app *BootstrapApp) setupRouter() error {
 	gin.SetMode(gin.ReleaseMode)
 
 	engine := gin.New()
+	engine.ContextWithFallback = true
 	engine.Use(gin.Recovery())
 
 	if len(app.config.Auth.TrustedProxies) > 0 {
@@ -43,6 +44,7 @@ func (app *BootstrapApp) setupRouter() error {
 	}
 
 	middlewareProvideFor := []any{
+		middleware.NewCSRFMiddleware,
 		middleware.NewContextMiddleware,
 		middleware.NewUIMiddleware,
 		middleware.NewZerologMiddleware,
@@ -59,12 +61,14 @@ func (app *BootstrapApp) setupRouter() error {
 	type middlewareInput struct {
 		dig.In
 
+		CSRFMiddleware    *middleware.CSRFMiddleware
 		ContextMiddleware *middleware.ContextMiddleware
 		UIMiddleware      *middleware.UIMiddleware
 		ZerologMiddleware *middleware.ZerologMiddleware
 	}
 
 	err := app.dig.Invoke(func(mi middlewareInput) {
+		engine.Use(mi.CSRFMiddleware.Middleware())
 		engine.Use(mi.ContextMiddleware.Middleware())
 		engine.Use(mi.UIMiddleware.Middleware())
 		engine.Use(mi.ZerologMiddleware.Middleware())
@@ -201,7 +205,7 @@ func (app *BootstrapApp) serve(listener net.Listener, server *http.Server, ctx c
 		if err != nil {
 			app.log.App.Error().Err(err).Msgf("Failed to shutdown %s listener gracefully", name)
 		}
-		listener.Close()
+		_ = listener.Close()
 	}
 
 	go func() {

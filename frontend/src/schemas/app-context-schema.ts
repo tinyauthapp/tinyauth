@@ -26,6 +26,7 @@ const appSchema = z.object({
   appUrl: z.string(),
   cookieDomain: z.string(),
   subdomainsEnabled: z.boolean(),
+  csrf: z.string(),
 });
 
 export const appContextSchema = z.object({

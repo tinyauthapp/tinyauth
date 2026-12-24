@@ -4,7 +4,7 @@ import {
 } from "@/schemas/user-context-schema";
 import { createContext, useContext } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import axios from "axios";
+import { useApi } from "@/lib/hooks/api";
 
 const UserContext = createContext<UserContextSchema | null>(null);
 
@@ -13,9 +13,10 @@ export const UserContextProvider = ({
 }: {
   children: React.ReactNode;
 }) => {
+  const api = useApi();
   const { isFetching, data, error } = useSuspenseQuery({
     queryKey: ["user"],
-    queryFn: () => axios.get("/api/context/user").then((res) => res.data),
+    queryFn: () => api.get("context/user").then((res) => res.data),
   });
 
   if (error && !isFetching) {

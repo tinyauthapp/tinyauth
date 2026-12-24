@@ -15,11 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tinyauthapp/tinyauth/internal/model"
-	"github.com/tinyauthapp/tinyauth/internal/repository"
-	"github.com/tinyauthapp/tinyauth/internal/repository/memory"
 	"github.com/tinyauthapp/tinyauth/internal/service"
 	"github.com/tinyauthapp/tinyauth/internal/test"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
+	"github.com/tinyauthapp/tinyauth/pkg/cache"
 )
 
 func TestUserController(t *testing.T) {
@@ -28,155 +27,186 @@ func TestUserController(t *testing.T) {
 
 	cfg, runtime := test.CreateTestConfigs(t)
 
-	totpCtx := func(c *gin.Context) {
-		c.Set("context", &model.UserContext{
-			Authenticated: false,
-			Provider:      model.ProviderLocal,
-			Local: &model.LocalContext{
-				BaseContext: model.BaseContext{
-					Username: "totpuser",
-					Name:     "Totpuser",
-					Email:    "totpuser@example.com",
-				},
-				TOTPPending: true,
+	totpCtx := &model.UserContext{
+		Authenticated: false,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				ProviderUserID: "local:totpuser",
+				Username:       "totpuser",
+				Name:           "Totpuser",
+				Email:          "totpuser@example.com",
 			},
-		})
-		c.Next()
+			TOTPPending: true,
+		},
 	}
 
-	totpAttrCtx := func(c *gin.Context) {
-		c.Set("context", &model.UserContext{
-			Authenticated: false,
-			Provider:      model.ProviderLocal,
-			Local: &model.LocalContext{
-				BaseContext: model.BaseContext{
-					Username: "attrtotpuser",
-					Name:     "Bob Jones",
-					Email:    "bob@example.com",
-				},
-				TOTPPending: true,
+	totpAttrCtx := &model.UserContext{
+		Authenticated: false,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				ProviderUserID: "local:attrtotpuser",
+				Username:       "attrtotpuser",
+				Name:           "Bob Jones",
+				Email:          "bob@example.com",
 			},
-		})
-		c.Next()
+			TOTPPending: true,
+		},
 	}
 
-	simpleCtx := func(c *gin.Context) {
-		c.Set("context", &model.UserContext{
-			Authenticated: true,
-			Provider:      model.ProviderLocal,
-			Local: &model.LocalContext{
-				BaseContext: model.BaseContext{
-					Username: "testuser",
-					Name:     "Test User",
-					Email:    "testuser@example.com",
-				},
+	simpleCtx := &model.UserContext{
+		Authenticated: true,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				ProviderUserID: "local:testuser",
+				Username:       "testuser",
+				Name:           "Test User",
+				Email:          "testuser@example.com",
 			},
-		})
-		c.Next()
+		},
 	}
 
-	store := memory.New()
+	nonExistentCtx := &model.UserContext{
+		Authenticated: true,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				ProviderUserID: "local:idontexist",
+				Username:       "idontexist",
+				Name:           "I don't exist",
+				Email:          "idontexist@example.com",
+			},
+		},
+	}
+
+	tdb, err := test.NewTestDatabase()
+	require.NoError(t, err)
+
+	storeFactory := service.NewStoreFactory(service.StoreFactoryInput{
+		DatabaseType: model.DatabaseTypeSQLite,
+		Database:     tdb.DB(),
+	})
+
+	type runArgs struct {
+		t            *testing.T
+		router       *gin.Engine
+		identitySvc  *service.IdentityService
+		sessionsSvc  *service.SessionsService
+		identityUUID *string
+		sessionUUID  *string
+	}
 
 	type testCase struct {
 		description string
-		middlewares []gin.HandlerFunc
-		run         func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder)
+		ctx         *model.UserContext
+		run         func(args runArgs)
 	}
 
 	tests := []testCase{
 		{
 			description: "Login should fail gracefully on invalid json",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
+
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(`{"username": "testuser", "password":`))
 				req.Header.Set("Content-Type", "application/json")
 
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 400, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), "Bad Request")
+				assert.Equal(args.t, 400, recorder.Code)
+				assert.Contains(args.t, recorder.Body.String(), "Bad Request")
 			},
 		},
 		{
 			description: "Should fail on missing user",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
+
 				loginReq := LoginRequest{
 					Username: "nonexistentuser",
 					Password: "password",
 				}
+
 				loginReqBody, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(loginReqBody)))
 				req.Header.Set("Content-Type", "application/json")
 
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 401, recorder.Code)
-				assert.Len(t, recorder.Result().Cookies(), 0)
-				assert.Contains(t, recorder.Body.String(), "Unauthorized")
+				assert.Equal(args.t, 401, recorder.Code)
+				assert.Len(args.t, recorder.Result().Cookies(), 0)
+				assert.Contains(args.t, recorder.Body.String(), "Unauthorized")
 			},
 		},
 		{
 			description: "Should be able to login with valid credentials",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
+
 				loginReq := LoginRequest{
 					Username: "testuser",
 					Password: "password",
 				}
+
 				loginReqBody, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(loginReqBody)))
 				req.Header.Set("Content-Type", "application/json")
 
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 200, recorder.Code)
-				require.Len(t, recorder.Result().Cookies(), 1)
+				assert.Equal(args.t, 200, recorder.Code)
+				require.Len(args.t, recorder.Result().Cookies(), 1)
 
 				cookie := recorder.Result().Cookies()[0]
-				assert.Equal(t, "tinyauth-session", cookie.Name)
-				assert.True(t, cookie.HttpOnly)
-				assert.Equal(t, "example.com", cookie.Domain)
+
+				assert.Equal(args.t, "tinyauth-session", cookie.Name)
+				assert.True(args.t, cookie.HttpOnly)
+				assert.Equal(args.t, "example.com", cookie.Domain)
+
 				// 3 seconds should be more than enough for even slow test environments
-				assert.GreaterOrEqual(t, cookie.MaxAge, 7)
-				assert.LessOrEqual(t, cookie.MaxAge, 10)
+				assert.GreaterOrEqual(args.t, cookie.MaxAge, 7)
+				assert.LessOrEqual(args.t, cookie.MaxAge, 10)
 			},
 		},
 		{
 			description: "Should reject login with invalid credentials",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
+
 				loginReq := LoginRequest{
 					Username: "testuser",
 					Password: "wrongpassword",
 				}
+
 				loginReqBody, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(loginReqBody)))
 				req.Header.Set("Content-Type", "application/json")
 
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 401, recorder.Code)
-				assert.Len(t, recorder.Result().Cookies(), 0)
-				assert.Contains(t, recorder.Body.String(), "Unauthorized")
+				assert.Equal(args.t, 401, recorder.Code)
+				assert.Len(args.t, recorder.Result().Cookies(), 0)
+				assert.Contains(args.t, recorder.Body.String(), "Unauthorized")
 			},
 		},
 		{
 			description: "Should rate limit on 3 invalid attempts",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
 				loginReq := LoginRequest{
 					Username: "testuser",
 					Password: "wrongpassword",
 				}
+
 				loginReqBody, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				for range 3 {
 					recorder := httptest.NewRecorder()
@@ -184,346 +214,286 @@ func TestUserController(t *testing.T) {
 					req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(loginReqBody)))
 					req.Header.Set("Content-Type", "application/json")
 
-					router.ServeHTTP(recorder, req)
+					args.router.ServeHTTP(recorder, req)
 
-					assert.Equal(t, 401, recorder.Code)
-					assert.Len(t, recorder.Result().Cookies(), 0)
-					assert.Contains(t, recorder.Body.String(), "Unauthorized")
+					assert.Equal(args.t, 401, recorder.Code)
+					assert.Len(args.t, recorder.Result().Cookies(), 0)
+					assert.Contains(args.t, recorder.Body.String(), "Unauthorized")
 				}
 
 				// 4th attempt should be rate limited
-				recorder = httptest.NewRecorder()
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(loginReqBody)))
 				req.Header.Set("Content-Type", "application/json")
 
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 429, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), "Too many failed login attempts.")
+				assert.Equal(args.t, 429, recorder.Code)
+				assert.Contains(args.t, recorder.Body.String(), "Too many failed login attempts.")
 			},
 		},
 		{
-			description: "Should not allow full login with totp",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			description: "Should not allow full login with TOTP",
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
+
 				loginReq := LoginRequest{
 					Username: "totpuser",
 					Password: "password",
 				}
+
 				loginReqBody, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(loginReqBody)))
 				req.Header.Set("Content-Type", "application/json")
 
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 200, recorder.Code)
+				assert.Equal(args.t, 200, recorder.Code)
 
 				decodedBody := make(map[string]any)
 				err = json.Unmarshal(recorder.Body.Bytes(), &decodedBody)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
-				assert.Equal(t, decodedBody["totpPending"], true)
+				assert.Equal(args.t, true, decodedBody["totpPending"])
 
 				// should set the session cookie
-				require.Len(t, recorder.Result().Cookies(), 1)
+				require.Len(args.t, recorder.Result().Cookies(), 1)
 				cookie := recorder.Result().Cookies()[0]
-				assert.Equal(t, "tinyauth-session", cookie.Name)
-				assert.True(t, cookie.HttpOnly)
-				assert.Equal(t, "example.com", cookie.Domain)
-				assert.GreaterOrEqual(t, cookie.MaxAge, 3597)
-				assert.LessOrEqual(t, cookie.MaxAge, 3600)
+				assert.Equal(args.t, "tinyauth-session", cookie.Name)
+				assert.True(args.t, cookie.HttpOnly)
+				assert.Equal(args.t, "example.com", cookie.Domain)
+				assert.GreaterOrEqual(args.t, cookie.MaxAge, 597)
+				assert.LessOrEqual(args.t, cookie.MaxAge, 600)
 			},
 		},
 		{
 			description: "Should be able to logout",
-			middlewares: []gin.HandlerFunc{
-				simpleCtx,
-			},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
-				// First login to get a session cookie
-				loginReq := LoginRequest{
-					Username: "testuser",
-					Password: "password",
-				}
-				loginReqBody, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+			ctx:         simpleCtx,
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
+				req := httptest.NewRequest("POST", "/api/user/logout", nil)
+				req.AddCookie(&http.Cookie{
+					Name:  "tinyauth-session",
+					Value: *args.sessionUUID,
+				})
 
-				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(loginReqBody)))
-				req.Header.Set("Content-Type", "application/json")
+				args.router.ServeHTTP(recorder, req)
 
-				router.ServeHTTP(recorder, req)
-
-				assert.Equal(t, 200, recorder.Code)
+				assert.Equal(args.t, 200, recorder.Code)
 				cookies := recorder.Result().Cookies()
-				require.Len(t, cookies, 1)
+				require.Len(args.t, cookies, 1)
 
 				cookie := cookies[0]
-				assert.Equal(t, "tinyauth-session", cookie.Name)
-
-				// Now logout using the session cookie
-				recorder = httptest.NewRecorder()
-				req = httptest.NewRequest("POST", "/api/user/logout", nil)
-				req.AddCookie(cookie)
-
-				router.ServeHTTP(recorder, req)
-
-				assert.Equal(t, 200, recorder.Code)
-				cookies = recorder.Result().Cookies()
-				require.Len(t, cookies, 1)
-
-				cookie = cookies[0]
-				assert.Equal(t, "tinyauth-session", cookie.Name)
-				assert.Equal(t, "", cookie.Value)
-				assert.Equal(t, -1, cookie.MaxAge) // MaxAge -1 means delete cookie
+				assert.Equal(args.t, "tinyauth-session", cookie.Name)
+				assert.Equal(args.t, "", cookie.Value)
+				assert.Equal(args.t, -1, cookie.MaxAge) // MaxAge -1 means delete cookie
 			},
 		},
 		{
 			description: "Logout should be treated as valid without a session cookie",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/logout", nil)
-				router.ServeHTTP(recorder, req)
-
-				assert.Equal(t, 200, recorder.Code)
+				args.router.ServeHTTP(recorder, req)
+				assert.Equal(args.t, 200, recorder.Code)
 			},
 		},
 		{
 			description: "TOTP should gracefully reject invalid json",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/totp", strings.NewReader(`{"code":`))
 				req.Header.Set("Content-Type", "application/json")
-
-				router.ServeHTTP(recorder, req)
-
-				assert.Equal(t, 400, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), "Bad Request")
+				args.router.ServeHTTP(recorder, req)
+				assert.Equal(args.t, 400, recorder.Code)
+				assert.Contains(args.t, recorder.Body.String(), "Bad Request")
 			},
 		},
 		{
 			description: "TOTP should fail on non-totp context",
-			middlewares: []gin.HandlerFunc{
-				simpleCtx,
-			},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			ctx:         simpleCtx,
+			run: func(args runArgs) {
 				totpReq := TotpRequest{
 					Code: "123456",
 				}
 
 				totpReqBody, err := json.Marshal(totpReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
-				recorder = httptest.NewRecorder()
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/totp", strings.NewReader(string(totpReqBody)))
 				req.Header.Set("Content-Type", "application/json")
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 401, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), "Unauthorized")
+				assert.Equal(args.t, 401, recorder.Code)
+				assert.Contains(args.t, recorder.Body.String(), "Unauthorized")
 			},
 		},
 		{
 			description: "TOTP should fail when user in context doesn't exist",
-			middlewares: []gin.HandlerFunc{
-				func(ctx *gin.Context) {
-					ctx.Set("context", &model.UserContext{
-						Authenticated: false,
-						Provider:      model.ProviderLocal,
-						Local: &model.LocalContext{
-							BaseContext: model.BaseContext{
-								Username: "idontexist",
-								Name:     "Totpuser",
-								Email:    "totpuser@example.com",
-							},
-							TOTPPending: true,
-						},
-					})
-					ctx.Next()
-				},
-			},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			ctx:         nonExistentCtx,
+			run: func(args runArgs) {
 				totpReq := TotpRequest{
 					Code: "123456",
 				}
 
 				totpReqBody, err := json.Marshal(totpReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
-				recorder = httptest.NewRecorder()
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/totp", strings.NewReader(string(totpReqBody)))
 				req.Header.Set("Content-Type", "application/json")
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 401, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), "Unauthorized")
+				assert.Equal(args.t, 401, recorder.Code)
+				assert.Contains(args.t, recorder.Body.String(), "Unauthorized")
 			},
 		},
 		{
-			description: "Should be able to login with totp",
-			middlewares: []gin.HandlerFunc{
-				totpCtx,
-			},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
-				_, err := store.CreateSession(context.TODO(), repository.CreateSessionParams{
-					UUID:        "test-totp-login-uuid",
-					Username:    "test",
-					Email:       "test@example.com",
-					Name:        "Test",
-					Provider:    "local",
-					TotpPending: true,
-					Expiry:      time.Now().Add(1 * time.Hour).Unix(),
-					CreatedAt:   time.Now().Unix(),
-				})
-				require.NoError(t, err)
-
+			description: "Should be able to login with TOTP",
+			ctx:         totpCtx,
+			run: func(args runArgs) {
 				code, err := totp.GenerateCode("JPIEBDKJH6UGWJMX66RR3S55UFP2SGKK", time.Now())
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				totpReq := TotpRequest{
 					Code: code,
 				}
 
 				totpReqBody, err := json.Marshal(totpReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
-				recorder = httptest.NewRecorder()
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/totp", strings.NewReader(string(totpReqBody)))
 				req.Header.Set("Content-Type", "application/json")
 				req.AddCookie(&http.Cookie{
-					Name:     "tinyauth-session",
-					Value:    "test-totp-login-uuid",
-					HttpOnly: true,
-					MaxAge:   3600,
-					Expires:  time.Now().Add(1 * time.Hour),
+					Name:  "tinyauth-session",
+					Value: *args.sessionUUID,
 				})
-				router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 200, recorder.Code)
-				require.Len(t, recorder.Result().Cookies(), 1)
+				args.router.ServeHTTP(recorder, req)
+
+				require.Equal(args.t, 200, recorder.Code)
+				require.Len(args.t, recorder.Result().Cookies(), 1)
 
 				// should set a new session cookie with totp pending removed
 				totpCookie := recorder.Result().Cookies()[0]
-				assert.Equal(t, "tinyauth-session", totpCookie.Name)
-				assert.True(t, totpCookie.HttpOnly)
-				assert.Equal(t, "example.com", totpCookie.Domain)
-				assert.GreaterOrEqual(t, totpCookie.MaxAge, 7)
-				assert.LessOrEqual(t, totpCookie.MaxAge, 10)
+				assert.Equal(args.t, "tinyauth-session", totpCookie.Name)
+				assert.True(args.t, totpCookie.HttpOnly)
+				assert.Equal(args.t, "example.com", totpCookie.Domain)
+				assert.GreaterOrEqual(args.t, totpCookie.MaxAge, 7)
+				assert.LessOrEqual(args.t, totpCookie.MaxAge, 10)
+
+				completed, err := args.sessionsSvc.Get(context.TODO(), totpCookie.Value)
+				require.NoError(args.t, err)
+				assert.Equal(args.t, *args.identityUUID, completed.Session.IdentityUUID)
+				assert.False(args.t, completed.SessionContext.Local.TOTPPending)
 			},
 		},
 		{
-			description: "Totp should rate limit on multiple invalid attempts",
-			middlewares: []gin.HandlerFunc{
-				totpCtx,
-			},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			description: "TOTP should rate limit on multiple invalid attempts",
+			ctx:         totpCtx,
+			run: func(args runArgs) {
 				for range 3 {
 					totpReq := TotpRequest{
-						Code: "000000", // invalid code
+						Code: "000000", // invalid code, hopefully
 					}
 
 					totpReqBody, err := json.Marshal(totpReq)
-					require.NoError(t, err)
+					require.NoError(args.t, err)
 
-					recorder = httptest.NewRecorder()
+					recorder := httptest.NewRecorder()
 					req := httptest.NewRequest("POST", "/api/user/totp", strings.NewReader(string(totpReqBody)))
 					req.Header.Set("Content-Type", "application/json")
+					req.AddCookie(&http.Cookie{
+						Name:  "tinyauth-session",
+						Value: *args.sessionUUID,
+					})
 
-					router.ServeHTTP(recorder, req)
+					args.router.ServeHTTP(recorder, req)
 
-					assert.Equal(t, 401, recorder.Code)
-					assert.Contains(t, recorder.Body.String(), "Unauthorized")
+					assert.Equal(args.t, 401, recorder.Code)
+					assert.Contains(args.t, recorder.Body.String(), "Unauthorized")
 				}
 
 				// 4th attempt should be rate limited
-				recorder = httptest.NewRecorder()
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/totp", strings.NewReader(string(`{"code":"000000"}`)))
 				req.Header.Set("Content-Type", "application/json")
+				req.AddCookie(&http.Cookie{
+					Name:  "tinyauth-session",
+					Value: *args.sessionUUID,
+				})
 
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				assert.Equal(t, 429, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), "Too many failed TOTP attempts.")
+				assert.Equal(args.t, 429, recorder.Code)
+				assert.Contains(args.t, recorder.Body.String(), "Too many failed TOTP attempts.")
 			},
 		},
 		{
 			description: "Login uses name and email from user attributes",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
 				loginReq := LoginRequest{Username: "attruser", Password: "password"}
 				body, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(body)))
 				req.Header.Set("Content-Type", "application/json")
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				require.Equal(t, 200, recorder.Code)
+				require.Equal(args.t, 200, recorder.Code)
 				cookies := recorder.Result().Cookies()
-				require.Len(t, cookies, 1)
-				assert.Equal(t, "tinyauth-session", cookies[0].Name)
+				require.Len(args.t, cookies, 1)
+				assert.Equal(args.t, "tinyauth-session", cookies[0].Name)
 			},
 		},
 		{
 			description: "Login with TOTP uses name and email from user attributes in pending session",
-			middlewares: []gin.HandlerFunc{},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
+			run: func(args runArgs) {
+				recorder := httptest.NewRecorder()
 				loginReq := LoginRequest{Username: "attrtotpuser", Password: "password"}
 				body, err := json.Marshal(loginReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				req := httptest.NewRequest("POST", "/api/user/login", strings.NewReader(string(body)))
 				req.Header.Set("Content-Type", "application/json")
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				require.Equal(t, 200, recorder.Code)
+				require.Equal(args.t, 200, recorder.Code)
 				var res map[string]any
-				require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &res))
-				assert.Equal(t, true, res["totpPending"])
-				require.Len(t, recorder.Result().Cookies(), 1)
+				require.NoError(args.t, json.Unmarshal(recorder.Body.Bytes(), &res))
+				assert.Equal(args.t, true, res["totpPending"])
+				require.Len(args.t, recorder.Result().Cookies(), 1)
 			},
 		},
 		{
 			description: "TOTP completion uses name and email from user attributes",
-			middlewares: []gin.HandlerFunc{
-				totpAttrCtx,
-			},
-			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
-				_, err := store.CreateSession(context.TODO(), repository.CreateSessionParams{
-					UUID:        "test-totp-login-attributes-uuid",
-					Username:    "test",
-					Email:       "test@example.com",
-					Name:        "Test",
-					Provider:    "local",
-					TotpPending: true,
-					Expiry:      time.Now().Add(1 * time.Hour).Unix(),
-					CreatedAt:   time.Now().Unix(),
-				})
-				require.NoError(t, err)
-
+			ctx:         totpAttrCtx,
+			run: func(args runArgs) {
 				code, err := totp.GenerateCode("JPIEBDKJH6UGWJMX66RR3S55UFP2SGKK", time.Now())
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
 				totpReq := TotpRequest{Code: code}
 				body, err := json.Marshal(totpReq)
-				require.NoError(t, err)
+				require.NoError(args.t, err)
 
+				recorder := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/api/user/totp", strings.NewReader(string(body)))
 				req.Header.Set("Content-Type", "application/json")
 				req.AddCookie(&http.Cookie{
-					Name:     "tinyauth-session",
-					Value:    "test-totp-login-attributes-uuid",
-					HttpOnly: true,
-					MaxAge:   3600,
-					Expires:  time.Now().Add(1 * time.Hour),
+					Name:  "tinyauth-session",
+					Value: *args.sessionUUID,
 				})
-				router.ServeHTTP(recorder, req)
+				args.router.ServeHTTP(recorder, req)
 
-				require.Equal(t, 200, recorder.Code)
+				require.Equal(args.t, 200, recorder.Code)
 				cookies := recorder.Result().Cookies()
-				require.Len(t, cookies, 1)
-				assert.Equal(t, "tinyauth-session", cookies[0].Name)
+				require.Len(args.t, cookies, 1)
+				assert.Equal(args.t, "tinyauth-session", cookies[0].Name)
 			},
 		},
 	}
@@ -537,39 +507,73 @@ func TestUserController(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	broker := service.NewOAuthBrokerService(service.OAuthBrokerServiceInput{
-		Log:     log,
-		Runtime: &runtime,
-		Ctx:     ctx,
-	})
-
 	authService, err := service.NewAuthService(service.AuthServiceInput{
 		Log:          log,
 		Config:       &cfg,
 		Runtime:      &runtime,
-		Ctx:          ctx,
 		Ding:         dg,
 		LDAP:         nil,
-		Queries:      store,
-		OAuthBroker:  broker,
 		Tailscale:    nil,
 		PolicyEngine: policyEngine,
 	})
-
 	require.NoError(t, err)
+
+	identityService, err := service.NewIdentityService(service.IdentityServiceInput{
+		StoreFactory: storeFactory,
+		Config:       &cfg,
+		Runtime:      &runtime,
+	})
+	require.NoError(t, err)
+
+	sessionsService := service.NewSessionsService(service.SessionsServiceInput{
+		StoreFactory: storeFactory,
+		Identity:     identityService,
+		Config:       &cfg,
+		Runtime:      &runtime,
+	})
 
 	beforeEach := func() {
 		// Clear failed login attempts before each test
 		authService.ClearLoginAttempts()
 	}
 
-	for _, test := range tests {
+	for _, tc := range tests {
 		beforeEach()
-		t.Run(test.description, func(t *testing.T) {
+		t.Run(tc.description, func(tct *testing.T) {
 			router := gin.Default()
 
-			for _, middleware := range test.middlewares {
-				router.Use(middleware)
+			args := runArgs{
+				t:           tct,
+				router:      router,
+				identitySvc: identityService,
+				sessionsSvc: sessionsService,
+			}
+
+			if tc.ctx != nil {
+				ident, err := identityService.Store(context.TODO(), service.StoreIdentityParams{
+					Username:       tc.ctx.GetUsername(),
+					Email:          tc.ctx.GetEmail(),
+					Name:           tc.ctx.GetName(),
+					ProviderID:     "local",
+					ProviderType:   model.ProviderLocal,
+					ProviderUserID: tc.ctx.GetProviderUserID(),
+				})
+				require.NoError(tct, err)
+
+				sess, err := sessionsService.Create(context.TODO(), ident.UUID, model.SessionContext{
+					Local: model.SessionLocalContext{
+						TOTPPending: tc.ctx.TOTPPending(),
+					},
+				})
+				require.NoError(tct, err)
+
+				args.sessionUUID = &sess.UUID
+				args.identityUUID = &ident.UUID
+
+				router.Use(func(ctx *gin.Context) {
+					ctx.Set("context", tc.ctx)
+					ctx.Next()
+				})
 			}
 
 			group := router.Group("/api")
@@ -580,11 +584,171 @@ func TestUserController(t *testing.T) {
 				RuntimeConfig: &runtime,
 				RouterGroup:   group,
 				AuthService:   authService,
+				Identity:      identityService,
+				Sessions:      sessionsService,
 			})
 
-			recorder := httptest.NewRecorder()
+			tc.run(args)
+		})
+	}
+}
 
-			test.run(t, router, recorder)
+func TestUserController_TOTPLinkedIdentity(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+	cfg.Auth.LinkingMode = "email"
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	factory, identity := newControllerTestIdentity(t, &cfg, &runtime)
+	sessions := service.NewSessionsService(service.SessionsServiceInput{
+		Config:       &cfg,
+		Runtime:      &runtime,
+		StoreFactory: factory,
+		Identity:     identity,
+	})
+
+	auth, err := service.NewAuthService(service.AuthServiceInput{
+		Config:  &cfg,
+		Runtime: &runtime,
+		Log:     log,
+		Ding:    ding.New(t.Context()),
+	})
+	require.NoError(t, err)
+
+	local, err := identity.Store(t.Context(), service.StoreIdentityParams{
+		Username:       "totpuser",
+		Email:          "totpuser@example.com",
+		Name:           "Local User",
+		ProviderType:   model.ProviderLocal,
+		ProviderID:     "local",
+		ProviderUserID: "local:totpuser",
+	})
+	require.NoError(t, err)
+
+	linked, err := identity.Store(t.Context(), service.StoreIdentityParams{
+		Username:       "testuser",
+		Email:          "totpuser@example.com",
+		Name:           "Linked User",
+		ProviderType:   model.ProviderOAuth,
+		ProviderID:     "github",
+		ProviderUserID: "github-user",
+	})
+	require.NoError(t, err)
+	require.Equal(t, local.UserUUID, linked.UserUUID)
+
+	profile, err := identity.Load(t.Context(), local.UUID)
+	require.NoError(t, err)
+
+	pending := model.SessionContext{
+		Local: model.SessionLocalContext{TOTPPending: true},
+	}
+
+	user, err := new(model.UserContext).NewFromSession(model.SessionGetResult{SessionContext: pending}, profile)
+	require.NoError(t, err)
+	require.Equal(t, "testuser", user.GetUsername())
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("context", user)
+	})
+
+	NewUserController(UserControllerInput{
+		Log:           log,
+		RuntimeConfig: &runtime,
+		RouterGroup:   router.Group("/api"),
+		AuthService:   auth,
+		Identity:      identity,
+		Sessions:      sessions,
+	})
+
+	testCases := []struct {
+		description  string
+		attemptUser  string
+		failures     int
+		invalidCode  bool
+		status       int
+		localLocked  bool
+		stillPending bool
+	}{
+		{
+			description: "local code is accepted",
+			status:      http.StatusOK,
+		},
+		{
+			description:  "local lock is respected",
+			attemptUser:  "totpuser",
+			failures:     cfg.Auth.LoginMaxRetries,
+			status:       http.StatusTooManyRequests,
+			localLocked:  true,
+			stillPending: true,
+		},
+		{
+			description: "alias lock is separate",
+			attemptUser: "testuser",
+			failures:    cfg.Auth.LoginMaxRetries,
+			status:      http.StatusOK,
+		},
+		{
+			description:  "failure locks local account",
+			attemptUser:  "totpuser",
+			failures:     cfg.Auth.LoginMaxRetries - 1,
+			invalidCode:  true,
+			status:       http.StatusUnauthorized,
+			localLocked:  true,
+			stillPending: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			session, err := sessions.Create(t.Context(), local.UUID, pending)
+			require.NoError(t, err)
+
+			auth.ClearLoginAttempts()
+
+			if tc.failures > 0 {
+				err = auth.WithLoginAttempt(tc.attemptUser, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+					for range tc.failures {
+						auth.RecordLoginAttempt(tc.attemptUser, false, actions)
+					}
+
+					return nil
+				})
+				require.NoError(t, err)
+			}
+
+			code := "invalid"
+			if !tc.invalidCode {
+				code, err = totp.GenerateCode(test.TestingTOTPSecret, time.Now())
+				require.NoError(t, err)
+			}
+
+			body, err := json.Marshal(TotpRequest{Code: code})
+			require.NoError(t, err)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/user/totp", strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: runtime.SessionCookieName, Value: session.UUID})
+
+			recorder := httptest.NewRecorder()
+			serveControllerRequest(router, recorder, req)
+
+			require.Equal(t, tc.status, recorder.Code)
+
+			stored, err := sessions.Get(t.Context(), session.UUID)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.stillPending, stored.SessionContext.Local.TOTPPending)
+
+			err = auth.WithLoginAttempt("totpuser", func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
+				locked, _ := auth.IsAccountLocked("totpuser", actions)
+				assert.Equal(t, tc.localLocked, locked)
+
+				return nil
+			})
+			require.NoError(t, err)
 		})
 	}
 }

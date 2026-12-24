@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tinyauthapp/tinyauth/internal/model"
+	"github.com/tinyauthapp/tinyauth/internal/service"
 	"github.com/tinyauthapp/tinyauth/internal/test"
 	"github.com/tinyauthapp/tinyauth/internal/utils"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
@@ -20,6 +23,8 @@ func TestContextController(t *testing.T) {
 	log.Init()
 
 	cfg, runtime := test.CreateTestConfigs(t)
+	const secret = "test-context-secret"
+	digest := sha256.Sum256([]byte(secret))
 
 	tests := []struct {
 		description string
@@ -29,8 +34,10 @@ func TestContextController(t *testing.T) {
 	}{
 		{
 			description: "Ensure context controller returns app context",
-			middlewares: []gin.HandlerFunc{},
-			path:        "/api/context/app",
+			middlewares: []gin.HandlerFunc{func(c *gin.Context) {
+				c.Set("csrf", &model.CSRFContext{Secret: secret})
+			}},
+			path: "/api/context/app",
 			expected: func() string {
 				expectedAppContextResponse := AppContextResponse{
 					Status:  200,
@@ -52,6 +59,7 @@ func TestContextController(t *testing.T) {
 						AppURL:            runtime.AppURL,
 						CookieDomain:      runtime.CookieDomain,
 						SubdomainsEnabled: cfg.Auth.SubdomainsEnabled,
+						CSRF:              base64.URLEncoding.EncodeToString(digest[:]),
 					},
 				}
 				bytes, err := json.Marshal(expectedAppContextResponse)
@@ -126,6 +134,7 @@ func TestContextController(t *testing.T) {
 				Config:      &cfg,
 				Runtime:     &runtime,
 				RouterGroup: group,
+				CSRFService: service.NewCSRFService(service.CSRFServiceInput{RuntimeConfig: &runtime}),
 			})
 
 			recorder := httptest.NewRecorder()
@@ -136,6 +145,7 @@ func TestContextController(t *testing.T) {
 			router.ServeHTTP(recorder, request)
 
 			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
 			assert.Equal(t, test.expected, recorder.Body.String())
 		})
 	}

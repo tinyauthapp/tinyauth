@@ -4,14 +4,23 @@
 
 package sqlite
 
-type OidcConsent struct {
-	Username  string
-	ClientID  string
-	Scope     string
-	CreatedAt int64
+type Identity struct {
+	UUID           string
+	UserUUID       string
+	ProviderType   string
+	Provider       string
+	ProviderUserID string
+	ContextJSON    string
 }
 
-type OidcSession struct {
+type OIDCConsent struct {
+	IdentityUUID string
+	ClientID     string
+	Scope        string
+	CreatedAt    int64
+}
+
+type OIDCSession struct {
 	Sub                   string
 	AccessTokenHash       string
 	RefreshTokenHash      string
@@ -24,15 +33,21 @@ type OidcSession struct {
 }
 
 type Session struct {
-	UUID        string
-	Username    string
-	Email       string
-	Name        string
-	Provider    string
-	TotpPending bool
-	OAuthGroups string
-	Expiry      int64
-	CreatedAt   int64
-	OAuthName   string
-	OAuthSub    string
+	UUID         string
+	IdentityUUID string
+	ExpiresAt    int64
+	CreatedAt    int64
+	ContextJSON  string
+}
+
+type TinyauthContext struct {
+	ID          int64
+	LinkingMode string
+}
+
+type User struct {
+	UUID     string
+	Username string
+	Email    string
+	Name     string
 }
