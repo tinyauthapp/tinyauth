@@ -4,6 +4,10 @@
 
 package sqlite
 
+import (
+	"database/sql"
+)
+
 type Identity struct {
 	UUID           string
 	UserUUID       string
@@ -24,9 +28,9 @@ type OIDCSession struct {
 	SessionID             string
 	Subject               string
 	AccessTokenHash       string
-	RefreshTokenHash      string
+	RefreshTokenHash      sql.NullString
 	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
+	RefreshTokenExpiresAt sql.NullInt64
 	ClientID              string
 	Scope                 string
 	Nonce                 string

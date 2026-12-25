@@ -138,6 +138,7 @@ export const AuthorizePage = () => {
 
     const checkSkipConsent = async () => {
       try {
+        if (screenParams.oidc_prompt == "login") return false;
         const res = await api.get("oidc/skip-consent", {
           params: { morfo_ticket: screenParams.oidc_ticket ?? "" },
           signal: controller.signal,

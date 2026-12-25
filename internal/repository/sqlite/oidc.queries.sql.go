@@ -7,6 +7,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 )
 
 const createOIDCSession = `-- name: CreateOIDCSession :one
@@ -31,9 +32,9 @@ type CreateOIDCSessionParams struct {
 	SessionID             string
 	Subject               string
 	AccessTokenHash       string
-	RefreshTokenHash      string
+	RefreshTokenHash      sql.NullString
 	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
+	RefreshTokenExpiresAt sql.NullInt64
 	Scope                 string
 	ClientID              string
 	Nonce                 string
@@ -71,16 +72,12 @@ func (q *Queries) CreateOIDCSession(ctx context.Context, arg CreateOIDCSessionPa
 
 const deleteExpiredOIDCSessions = `-- name: DeleteExpiredOIDCSessions :exec
 DELETE FROM "oidc_sessions"
-WHERE "access_token_expires_at" < ? AND "refresh_token_expires_at" < ?
+WHERE "access_token_expires_at" < ?1
+  AND ("refresh_token_expires_at" IS NULL OR "refresh_token_expires_at" < ?1)
 `
 
-type DeleteExpiredOIDCSessionsParams struct {
-	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
-}
-
-func (q *Queries) DeleteExpiredOIDCSessions(ctx context.Context, arg DeleteExpiredOIDCSessionsParams) error {
-	_, err := q.db.ExecContext(ctx, deleteExpiredOIDCSessions, arg.AccessTokenExpiresAt, arg.RefreshTokenExpiresAt)
+func (q *Queries) DeleteExpiredOIDCSessions(ctx context.Context, cutoff int64) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredOIDCSessions, cutoff)
 	return err
 }
 
@@ -154,7 +151,7 @@ SELECT session_id, subject, access_token_hash, refresh_token_hash, access_token_
 WHERE "refresh_token_hash" = ?
 `
 
-func (q *Queries) GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash string) (OIDCSession, error) {
+func (q *Queries) GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash sql.NullString) (OIDCSession, error) {
 	row := q.db.QueryRowContext(ctx, getOIDCSessionByRefreshToken, refreshTokenHash)
 	var i OIDCSession
 	err := row.Scan(
@@ -239,9 +236,9 @@ RETURNING session_id, subject, access_token_hash, refresh_token_hash, access_tok
 
 type UpdateOIDCSessionParams struct {
 	AccessTokenHash       string
-	RefreshTokenHash      string
+	RefreshTokenHash      sql.NullString
 	AccessTokenExpiresAt  int64
-	RefreshTokenExpiresAt int64
+	RefreshTokenExpiresAt sql.NullInt64
 	SessionID             string
 }
 
