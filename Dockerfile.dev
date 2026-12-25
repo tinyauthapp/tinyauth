@@ -5,9 +5,6 @@ WORKDIR /tinyauth
 COPY go.mod ./
 COPY go.sum ./
 
-COPY --from=morfo / /morfo
-
-RUN go mod edit -replace=github.com/tinyauthapp/morfo=/morfo
 RUN go mod download
 
 RUN go install github.com/air-verse/air@v1.61.7

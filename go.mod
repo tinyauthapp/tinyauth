@@ -2,8 +2,6 @@ module github.com/tinyauthapp/tinyauth
 
 go 1.27.3
 
-replace github.com/tinyauthapp/morfo => /home/stavros/working-on/morfo
-
 require (
 	charm.land/huh/v2 v2.0.3
 	charm.land/lipgloss/v2 v2.0.6
@@ -20,7 +18,7 @@ require (
 	github.com/rs/zerolog v1.35.1
 	github.com/steveiliop56/ding v0.2.0
 	github.com/stretchr/testify v1.12.1
-	github.com/tinyauthapp/morfo v0.0.0-20261221145730-40e777bf41b1
+	github.com/tinyauthapp/morfo v0.1.0
 	github.com/tinyauthapp/paerser v0.0.0-20260410140347-85c3740d6298
 	github.com/weppos/publicsuffix-go v0.50.3
 	go.uber.org/dig v1.19.0
