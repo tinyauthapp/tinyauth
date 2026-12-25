@@ -35,7 +35,9 @@ func TestContextController(t *testing.T) {
 		{
 			description: "Ensure context controller returns app context",
 			middlewares: []gin.HandlerFunc{func(c *gin.Context) {
-				c.Set("csrf", &model.CSRFContext{Secret: secret})
+				c.Request = model.SetRequestValue(c.Request, model.CSRFContextKey, &model.CSRFContext{
+					Secret: secret,
+				})
 			}},
 			path: "/api/context/app",
 			expected: func() string {
@@ -85,7 +87,7 @@ func TestContextController(t *testing.T) {
 			description: "Ensure user context returns when authorized",
 			middlewares: []gin.HandlerFunc{
 				func(c *gin.Context) {
-					c.Set("context", &model.UserContext{
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 						Authenticated: true,
 						Provider:      model.ProviderLocal,
 						Local: &model.LocalContext{

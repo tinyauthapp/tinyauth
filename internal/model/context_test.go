@@ -1,6 +1,7 @@
 package model
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -14,8 +15,9 @@ import (
 func TestContext(t *testing.T) {
 	newGinCtx := func(value any, set bool) *gin.Context {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 		if set {
-			c.Set("context", value)
+			c.Request = SetRequestValue(c.Request, UserContextKey, value)
 		}
 		return c
 	}
@@ -284,7 +286,7 @@ func TestContext(t *testing.T) {
 				_, err := c.NewFromGin(newGinCtx("not a user context", true))
 				return err.Error()
 			},
-			expected: "invalid user context type",
+			expected: ErrUserContextNotFound.Error(),
 		},
 		{
 			description: "NewFromGin returns an error when context doesn't include user information",

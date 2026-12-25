@@ -5,10 +5,10 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/tinyauthapp/tinyauth/internal/model"
 	"github.com/tinyauthapp/tinyauth/internal/utils"
 	"go.uber.org/dig"
@@ -53,24 +53,32 @@ func (s *CSRFService) Cookie() *http.Cookie {
 	return cookie
 }
 
-func (s *CSRFService) Verify(c *gin.Context) error {
-	ctx, err := new(model.CSRFContext).NewFromGin(c)
+func (s *CSRFService) Verify(r *http.Request) error {
+	ctx, err := new(model.CSRFContext).NewFromRequest(r)
 
 	if err != nil {
 		return err
 	}
 
-	header := c.GetHeader("x-csrf-token")
+	token := r.Header.Get("x-csrf-token")
 
-	if subtle.ConstantTimeCompare([]byte(s.hash(ctx.Secret)), []byte(header)) == 1 {
+	if token == "" {
+		err = r.ParseForm()
+		if err != nil {
+			return fmt.Errorf("invalid post form: %w", err)
+		}
+		token = r.FormValue("csrf_token")
+	}
+
+	if subtle.ConstantTimeCompare([]byte(s.hash(ctx.Secret)), []byte(token)) == 1 {
 		return nil
 	}
 
 	return ErrInvalidCSRFToken
 }
 
-func (s *CSRFService) Token(c *gin.Context) (string, error) {
-	csrf, err := new(model.CSRFContext).NewFromGin(c)
+func (s *CSRFService) Token(r *http.Request) (string, error) {
+	csrf, err := new(model.CSRFContext).NewFromRequest(r)
 
 	if err != nil {
 		return "", err

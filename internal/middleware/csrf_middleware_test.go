@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -38,7 +41,7 @@ func TestCSRFMiddleware(t *testing.T) {
 	router.Use(middleware.Middleware())
 
 	router.GET("/api/context/app", func(c *gin.Context) {
-		token, err := csrf.Token(c)
+		token, err := csrf.Token(c.Request)
 
 		if err != nil {
 			c.AbortWithStatus(http.StatusInternalServerError)
@@ -80,6 +83,7 @@ func TestCSRFMiddleware(t *testing.T) {
 		token          string
 		expectedStatus int
 		expectedBody   string
+		form           bool
 	}{
 		{
 			description:    "App context reuses the cookie on reload without a header",
@@ -140,17 +144,39 @@ func TestCSRFMiddleware(t *testing.T) {
 			expectedStatus: http.StatusOK,
 			expectedBody:   "handled",
 		},
+		{
+			description:    "Token in form values should be allowed",
+			cookie:         cookies[0],
+			token:          token,
+			method:         "POST",
+			path:           "/api/oidc/authorize-complete",
+			expectedStatus: http.StatusOK,
+			expectedBody:   "handled",
+			form:           true,
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.description, func(t *testing.T) {
-			request := httptest.NewRequest(test.method, test.path, nil)
+			var body io.Reader
+
+			if test.form {
+				form := url.Values{}
+				form.Set("csrf_token", test.token)
+				body = strings.NewReader(form.Encode())
+			}
+
+			request := httptest.NewRequest(test.method, test.path, body)
+
+			if test.form {
+				request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			}
 
 			if test.cookie != nil {
 				request.AddCookie(test.cookie)
 			}
 
-			if test.token != "" {
+			if !test.form && test.token != "" {
 				request.Header.Set("x-csrf-token", test.token)
 			}
 

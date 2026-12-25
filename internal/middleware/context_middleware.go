@@ -87,7 +87,7 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 
 			if err == nil && userContext != nil {
 				m.log.App.Debug().Msgf("Authenticated user %s via session cookie", userContext.GetUsername())
-				c.Set("context", userContext)
+				c.Request = model.SetRequestValue(c.Request, model.UserContextKey, userContext)
 				c.Next()
 				return
 			}
@@ -120,7 +120,7 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 				return
 			}
 
-			c.Set("context", userContext)
+			c.Request = model.SetRequestValue(c.Request, model.UserContextKey, userContext)
 			c.Next()
 			return
 		}
@@ -134,7 +134,7 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 			}
 
 			if tailscaleContext != nil {
-				c.Set("context", &model.UserContext{
+				c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 					Authenticated: false,
 					Provider:      model.ProviderTailscale,
 					Tailscale:     tailscaleContext,

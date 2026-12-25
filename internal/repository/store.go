@@ -41,10 +41,10 @@ type Store interface {
 	// OIDC
 	CreateOIDCSession(ctx context.Context, arg CreateOIDCSessionParams) (OIDCSession, error)
 	DeleteExpiredOIDCSessions(ctx context.Context, arg DeleteExpiredOIDCSessionsParams) error
-	DeleteOIDCSessionBySub(ctx context.Context, sub string) error
-	GetOIDCSessionByAccessTokenHash(ctx context.Context, accessTokenHash string) (OIDCSession, error)
-	GetOIDCSessionByRefreshTokenHash(ctx context.Context, refreshTokenHash string) (OIDCSession, error)
-	GetOIDCSessionBySub(ctx context.Context, sub string) (OIDCSession, error)
+	DeleteOIDCSessionBySID(ctx context.Context, sub string) error
+	GetOIDCSessionByAccessToken(ctx context.Context, accessTokenHash string) (OIDCSession, error)
+	GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash string) (OIDCSession, error)
+	GetOIDCSessionBySID(ctx context.Context, sub string) (OIDCSession, error)
 	UpdateOIDCSession(ctx context.Context, arg UpdateOIDCSessionParams) (OIDCSession, error)
 
 	// OIDC Consent

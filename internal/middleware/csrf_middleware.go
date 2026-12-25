@@ -30,6 +30,7 @@ var (
 		"POST /api/oidc/userinfo",
 		"GET /api/oidc/end-session",
 		"POST /api/oidc/end-session",
+		"GET /api/oidc/skip-consent",
 	}
 )
 
@@ -73,19 +74,18 @@ func (m *CSRFMiddleware) Middleware() gin.HandlerFunc {
 				secret = cookie.Value
 			}
 
-			c.Set("csrf", &model.CSRFContext{
+			c.Request = model.SetRequestValue(c.Request, model.CSRFContextKey, &model.CSRFContext{
 				Secret: secret,
 			})
-
 			c.Next()
 			return
 		}
 
-		c.Set("csrf", &model.CSRFContext{
+		c.Request = model.SetRequestValue(c.Request, model.CSRFContextKey, &model.CSRFContext{
 			Secret: secret,
 		})
 
-		if err != nil || secret == "" || m.csrf.Verify(c) != nil {
+		if err != nil || secret == "" || m.csrf.Verify(c.Request) != nil {
 			c.Header("Cache-Control", "no-store")
 
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{

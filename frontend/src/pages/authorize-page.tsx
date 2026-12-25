@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/lib/hooks/api";
-import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { TFunction } from "i18next";
 import { Mail, MapPin, Phone, Shield, User, Users } from "lucide-react";
@@ -27,6 +26,7 @@ import {
 } from "@/lib/hooks/screen-params";
 import {useEffect, useState} from "react";
 import { z } from "zod";
+import {useAppContext} from "@/context/app-context.tsx";
 
 type Scope = {
   id: string;
@@ -36,7 +36,7 @@ type Scope = {
 };
 
 const skipConsentResponseSchema = z.object({
-  skipConsent: z.boolean(),
+  skip_consent: z.boolean(),
 })
 
 const scopeMapIconProps = {
@@ -87,6 +87,7 @@ const createScopeMap = (t: TFunction<"translation", undefined>): Scope[] => {
 export const AuthorizePage = () => {
   const api = useApi();
   const { auth } = useUserContext();
+  const { app: { csrf } } = useAppContext();
   const { search } = useLocation();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -106,22 +107,28 @@ export const AuthorizePage = () => {
   const [skipConsentChecked, setSkipConsentChecked] = useState(false);
 
   const { mutate: authorizeMutate, isPending: authorizePending } = useMutation({
-    mutationFn: () => {
-      return api.post("oidc/authorize-complete", {
-        ticket: screenParams.oidc_ticket,
-      });
-    },
     mutationKey: ["authorize", screenParams.oidc_ticket],
-    onSuccess: (data) => {
-      toast.info(t("authorizeSuccessTitle"), {
-        description: t("authorizeSuccessSubtitle"),
+    mutationFn: async () => {
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = api.getUri({
+        url: "oidc/authorize-complete",
       });
-      window.location.replace(data.data.redirect_uri);
-    },
-    onError: (error) => {
-      window.location.replace(
-        `/error?error=${encodeURIComponent(error.message)}`,
-      );
+
+      const ticket = document.createElement("input");
+      ticket.type = "hidden";
+      ticket.name = "morfo_ticket";
+      ticket.value = screenParams.oidc_ticket ?? "";
+
+      const csrfTicket = document.createElement("input");
+      csrfTicket.type = "hidden";
+      csrfTicket.name = "csrf_token";
+      csrfTicket.value = csrf;
+      
+      form.appendChild(ticket);
+      form.appendChild(csrfTicket)
+      document.body.appendChild(form);
+      form.submit();
     },
   });
 
@@ -132,11 +139,11 @@ export const AuthorizePage = () => {
     const checkSkipConsent = async () => {
       try {
         const res = await api.get("oidc/skip-consent", {
-          params: { oidc_ticket: screenParams.oidc_ticket ?? "" },
+          params: { morfo_ticket: screenParams.oidc_ticket ?? "" },
           signal: controller.signal,
         });
         const parsed = skipConsentResponseSchema.safeParse(res.data);
-        if (!active || !parsed.success || !parsed.data.skipConsent) return;
+        if (!active || !parsed.success || !parsed.data.skip_consent) return;
         setAutoAuthorize(true);
         authorizeMutate();
       } catch {
@@ -146,7 +153,7 @@ export const AuthorizePage = () => {
       }
     };
 
-    checkSkipConsent();
+    checkSkipConsent().then();
 
     return () => {
       active = false;
