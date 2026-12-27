@@ -4,6 +4,7 @@
   "loginDivider": "Tai",
   "loginUsername": "Käyttäjätunnus",
   "loginPassword": "Salasana",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Kirjaudu",
   "loginFailTitle": "Kirjautuminen epäonnistui",
   "loginFailSubtitle": "Tarkista käyttäjätunnuksesi ja salasanasi",
