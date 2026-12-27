@@ -4,6 +4,7 @@
   "loginDivider": "Або",
   "loginUsername": "Ім'я користувача",
   "loginPassword": "Пароль",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Увійти",
   "loginFailTitle": "Не вдалося авторизуватися",
   "loginFailSubtitle": "Перевірте ім'я користувача та пароль",
