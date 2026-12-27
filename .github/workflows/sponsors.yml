@@ -35,8 +35,8 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           commit-message: |
             docs: regenerate readme sponsors list
-          committer: GitHub <noreply@github.com>
-          author: GitHub <noreply@github.com>
+          committer: tinyauth-beep <374290943+tinyauth-beep[bot]@users.noreply.github.com>
+          author: tinyauth-beep <374290943+tinyauth-beep[bot]@users.noreply.github.com>
           branch: docs/update-readme
           title: |
             docs: regenerate readme sponsors list
