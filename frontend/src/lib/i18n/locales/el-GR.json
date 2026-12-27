@@ -4,6 +4,7 @@
   "loginDivider": "Ή",
   "loginUsername": "Όνομα Χρήστη",
   "loginPassword": "Κωδικόs πρόσβασης",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Είσοδος",
   "loginFailTitle": "Αποτυχία σύνδεσης",
   "loginFailSubtitle": "Παρακαλώ ελέγξτε το όνομα χρήστη και τον κωδικό πρόσβασης",
