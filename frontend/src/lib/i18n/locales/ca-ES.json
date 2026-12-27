@@ -4,6 +4,7 @@
   "loginDivider": "O",
   "loginUsername": "Nom d’usuari",
   "loginPassword": "Contrasenya",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Iniciar sessió",
   "loginFailTitle": "No s'ha pogut iniciar sessió",
   "loginFailSubtitle": "Si us plau, comproveu el vostre nom d'usuari i contrasenya",
