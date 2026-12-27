@@ -4,6 +4,7 @@
   "loginDivider": "또는",
   "loginUsername": "사용자 이름",
   "loginPassword": "비밀번호",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "로그인",
   "loginFailTitle": "로그인 실패",
   "loginFailSubtitle": "사용자 이름과 비밀번호를 확인해 주세요",
