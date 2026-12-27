@@ -4,6 +4,7 @@
   "loginDivider": "Или",
   "loginUsername": "Имя пользователя",
   "loginPassword": "Пароль",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Войти",
   "loginFailTitle": "Вход не удался",
   "loginFailSubtitle": "Проверьте имя пользователя и пароль",
