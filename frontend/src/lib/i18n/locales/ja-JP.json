@@ -4,6 +4,7 @@
   "loginDivider": "Or",
   "loginUsername": "ユーザーネーム",
   "loginPassword": "パスワード",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "ログイン",
   "loginFailTitle": "ログイン出来ない",
   "loginFailSubtitle": "Please check your username and password",
