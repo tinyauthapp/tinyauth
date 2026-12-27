@@ -36,7 +36,6 @@ import {
   useScreenParams,
 } from "@/lib/hooks/screen-params";
 import { useMutation } from "@tanstack/react-query";
-import axios from "axios";
 import { toast } from "sonner";
 import { useEffect } from "react";
 import { GoogleIcon } from "../icons/google";
@@ -46,6 +45,7 @@ import { MicrosoftIcon } from "../icons/microsoft";
 import { PocketIDIcon } from "../icons/pocket-id";
 import { OAuthIcon } from "../icons/oauth";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { useApi } from "@/lib/hooks/api";
 
 const iconStyles = "size-4";
 
@@ -59,6 +59,7 @@ const iconMap: Record<string, React.ReactNode> = {
 
 export const QuickActions = () => {
   const { auth, oauth, tailscale } = useUserContext();
+  const api = useApi();
   const { theme, setTheme } = useTheme();
   const { t } = useTranslation();
   const { search } = useLocation();
@@ -122,7 +123,7 @@ export const QuickActions = () => {
   })();
 
   const logoutMutation = useMutation({
-    mutationFn: () => axios.post("/api/user/logout"),
+    mutationFn: () => api.post("user/logout"),
     mutationKey: ["logout"],
     onSuccess: () => {
       toast.success(t("logoutSuccessTitle"), {

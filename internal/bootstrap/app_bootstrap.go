@@ -38,26 +38,34 @@ type Services struct {
 	accessControlService *service.AccessControlsService
 	authService          *service.AuthService
 	dockerService        *service.DockerService
+	identityService      *service.IdentityService
 	kubernetesService    *service.KubernetesService
-	ldapService          *service.LdapService
+	ldapService          *service.LDAPService
 	oauthBrokerService   *service.OAuthBrokerService
 	oidcService          *service.OIDCService
 	tailscaleService     *service.TailscaleService
 	policyEngine         *service.PolicyEngine
+	sessionsService      *service.SessionsService
+	csrfService          *service.CSRFService
+}
+
+type Factories struct {
+	storeFactory *service.StoreFactory
 }
 
 type BootstrapApp struct {
-	config   model.Config
-	runtime  model.RuntimeConfig
-	services Services
-	log      *logger.Logger
-	ctx      context.Context
-	cancel   context.CancelFunc
-	queries  repository.Store
-	router   *gin.Engine
-	db       *sql.DB
-	ding     *ding.Ding
-	dig      *dig.Container
+	config    model.Config
+	runtime   model.RuntimeConfig
+	services  Services
+	factories Factories
+	log       *logger.Logger
+	ctx       context.Context
+	cancel    context.CancelFunc
+	router    *gin.Engine
+	db        *sql.DB
+	dbtyp     model.DatabaseType
+	ding      *ding.Ding
+	dig       *dig.Container
 }
 
 func NewBootstrapApp(config model.Config) *BootstrapApp {
@@ -108,11 +116,18 @@ func (app *BootstrapApp) Setup() error {
 		return fmt.Errorf("failed to load users: %w", err)
 	}
 
+	app.runtime.LocalUsers = make(map[string]model.LocalUser)
+
 	if users != nil {
-		app.runtime.LocalUsers = *users
+		// Reverse the users slice so that the first username is the one
+		// that will be used, preserving the order of the users slice as it
+		// was in previous versions. Tinyauth should ideally reject duplicate usernames.
+		slices.Reverse(*users)
+		for _, u := range *users {
+			app.runtime.LocalUsers[u.Username] = u
+		}
 	} else {
 		log.App.Debug().Msg("No local users found, local authentication will not be available")
-		app.runtime.LocalUsers = []model.LocalUser{}
 	}
 
 	// load oauth whitelist
@@ -178,10 +193,11 @@ func (app *BootstrapApp) Setup() error {
 	cookieId := strings.Split(app.runtime.UUID, "-")[0] // first 8 characters of the uuid should be good enough
 
 	app.runtime.SessionCookieName = fmt.Sprintf("%s-%s", model.SessionCookieName, cookieId)
-	app.runtime.OAuthSessionCookieName = fmt.Sprintf("%s-%s", model.OAuthSessionCookieName, cookieId)
+	app.runtime.OAuthFlowCookieName = fmt.Sprintf("%s-%s", model.OAuthFlowCookieName, cookieId)
+	app.runtime.CSRFCookieName = fmt.Sprintf("%s-%s", model.CSRFCookieName, cookieId)
 
 	// database
-	store, err := app.SetupStore()
+	err = app.setupDatabase()
 
 	if err != nil {
 		return fmt.Errorf("failed to setup database: %w", err)
@@ -199,29 +215,29 @@ func (app *BootstrapApp) Setup() error {
 		}
 	}, ding.RingCritical)
 
-	// store
-	app.queries = store
-
 	// provide basic utilities to container
 	type utilityProvider struct {
 		dig.Out
 
-		Log     *logger.Logger
-		Config  *model.Config
-		Runtime *model.RuntimeConfig
-		Ding    *ding.Ding
-		Ctx     context.Context
-		Queries repository.Store
+		Log          *logger.Logger
+		Config       *model.Config
+		Runtime      *model.RuntimeConfig
+		Ding         *ding.Ding
+		Ctx          context.Context
+		Queries      repository.Store
+		DatabaseType model.DatabaseType
+		Database     *sql.DB
 	}
 
 	err = app.dig.Provide(func() utilityProvider {
 		return utilityProvider{
-			Log:     app.log,
-			Config:  &app.config,
-			Runtime: &app.runtime,
-			Ding:    app.ding,
-			Ctx:     app.ctx,
-			Queries: app.queries,
+			Log:          app.log,
+			Config:       &app.config,
+			Runtime:      &app.runtime,
+			Ding:         app.ding,
+			Ctx:          app.ctx,
+			DatabaseType: app.dbtyp,
+			Database:     app.db,
 		}
 	})
 
@@ -253,17 +269,22 @@ func (app *BootstrapApp) Setup() error {
 
 	if app.services.authService.LocalAuthConfigured() {
 		configuredProviders = append(configuredProviders, model.Provider{
-			Name:  "Local",
-			ID:    "local",
-			OAuth: false,
+			Name: "Local",
+			ID:   "local",
 		})
 	}
 
 	if app.services.authService.LDAPAuthConfigured() {
 		configuredProviders = append(configuredProviders, model.Provider{
-			Name:  "LDAP",
-			ID:    "ldap",
-			OAuth: false,
+			Name: "LDAP",
+			ID:   "ldap",
+		})
+	}
+
+	if app.services.authService.TailscaleAuthConfigured() {
+		configuredProviders = append(configuredProviders, model.Provider{
+			Name: "Tailscale",
+			ID:   "tailscale",
 		})
 	}
 
@@ -276,6 +297,10 @@ func (app *BootstrapApp) Setup() error {
 	}
 
 	app.runtime.ConfiguredProviders = configuredProviders
+
+	if err := app.services.identityService.SyncLinkingMode(app.ctx); err != nil {
+		return fmt.Errorf("failed to synchronize linking mode: %w", err)
+	}
 
 	// setup router
 	err = app.setupRouter()
@@ -371,7 +396,7 @@ func (app *BootstrapApp) heartbeatRoutine(ctx context.Context) {
 				continue
 			}
 
-			res.Body.Close()
+			_ = res.Body.Close()
 
 			if res.StatusCode != 200 && res.StatusCode != 201 {
 				app.log.App.Debug().Str("status", res.Status).Msg("Heartbeat returned non-200/201 status")
@@ -393,10 +418,18 @@ func (app *BootstrapApp) dbCleanupRoutine(ctx context.Context) {
 		case <-ticker.C:
 			app.log.App.Debug().Msg("Running database cleanup")
 
-			err := app.queries.DeleteExpiredSessions(ctx, time.Now().Unix())
+			store, err := app.factories.storeFactory.ProvideStore()
+
+			if err != nil {
+				app.log.App.Error().Err(err).Msg("Failed to provide store")
+				continue
+			}
+
+			err = store.DeleteExpiredSessions(ctx, time.Now().Unix())
 
 			if err != nil {
 				app.log.App.Error().Err(err).Msg("Failed to delete expired sessions")
+				continue
 			}
 
 			app.log.App.Debug().Msg("Database cleanup completed")

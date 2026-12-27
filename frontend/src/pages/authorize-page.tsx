@@ -11,7 +11,7 @@ import {
   CardContent,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import axios from "axios";
+import { useApi } from "@/lib/hooks/api";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { TFunction } from "i18next";
@@ -85,6 +85,7 @@ const createScopeMap = (t: TFunction<"translation", undefined>): Scope[] => {
 };
 
 export const AuthorizePage = () => {
+  const api = useApi();
   const { auth } = useUserContext();
   const { search } = useLocation();
   const { t } = useTranslation();
@@ -106,7 +107,7 @@ export const AuthorizePage = () => {
 
   const { mutate: authorizeMutate, isPending: authorizePending } = useMutation({
     mutationFn: () => {
-      return axios.post("/api/oidc/authorize-complete", {
+      return api.post("oidc/authorize-complete", {
         ticket: screenParams.oidc_ticket,
       });
     },
@@ -130,12 +131,11 @@ export const AuthorizePage = () => {
 
     const checkSkipConsent = async () => {
       try {
-        const res = await fetch(
-          `/api/oidc/skip-consent?oidc_ticket=${encodeURIComponent( screenParams.oidc_ticket ?? "")}`,
-          { signal: controller.signal },
-        );
-        if (!res.ok) return;
-        const parsed = skipConsentResponseSchema.safeParse(await res.json());
+        const res = await api.get("oidc/skip-consent", {
+          params: { oidc_ticket: screenParams.oidc_ticket ?? "" },
+          signal: controller.signal,
+        });
+        const parsed = skipConsentResponseSchema.safeParse(res.data);
         if (!active || !parsed.success || !parsed.data.skipConsent) return;
         setAutoAuthorize(true);
         authorizeMutate();
@@ -152,7 +152,7 @@ export const AuthorizePage = () => {
       active = false;
       controller.abort();
     };
-  }, [authorizeMutate,  screenParams.oidc_ticket]);
+  }, [api, authorizeMutate, screenParams.oidc_ticket]);
 
   if (!isOidc || !screenParams.oidc_ticket || !screenParams.oidc_scope) {
     return (

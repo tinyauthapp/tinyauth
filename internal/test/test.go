@@ -44,6 +44,7 @@ func CreateTestConfigs(t *testing.T) (model.Config, model.RuntimeConfig) {
 			PublicKeyPath:  filepath.Join(tempDir, "key.pub"),
 		},
 		Auth: model.AuthConfig{
+			LinkingMode:     "both",
 			SessionExpiry:   10,
 			LoginTimeout:    10,
 			LoginMaxRetries: 3,
@@ -203,17 +204,17 @@ func CreateTestConfigs(t *testing.T) (model.Config, model.RuntimeConfig) {
 				OAuth: false,
 			},
 		},
-		LocalUsers: []model.LocalUser{
-			{
+		LocalUsers: map[string]model.LocalUser{
+			"testuser": {
 				Username: "testuser",
 				Password: string(passwd),
 			},
-			{
+			"totpuser": {
 				Username:   "totpuser",
 				Password:   string(passwd),
 				TOTPSecret: TestingTOTPSecret,
 			},
-			{
+			"attruser": {
 				Username: "attruser",
 				Password: string(passwd),
 				Attributes: model.UserAttributes{
@@ -221,7 +222,7 @@ func CreateTestConfigs(t *testing.T) (model.Config, model.RuntimeConfig) {
 					Email: "alice@example.com",
 				},
 			},
-			{
+			"attrtotpuser": {
 				Username:   "attrtotpuser",
 				Password:   string(passwd),
 				TOTPSecret: TestingTOTPSecret,

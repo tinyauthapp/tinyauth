@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"github.com/tinyauthapp/tinyauth/internal/service"
 	"github.com/tinyauthapp/tinyauth/internal/utils"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
-	"github.com/tinyauthapp/tinyauth/pkg/cache"
 	"go.uber.org/dig"
 
 	"github.com/gin-gonic/gin"
@@ -45,6 +43,8 @@ type ContextMiddleware struct {
 	auth      *service.AuthService
 	broker    *service.OAuthBrokerService
 	tailscale *service.TailscaleService
+	session   *service.SessionsService
+	identity  *service.IdentityService
 }
 
 type ContextMiddlewareInput struct {
@@ -56,6 +56,8 @@ type ContextMiddlewareInput struct {
 	AuthService      *service.AuthService
 	BrokerService    *service.OAuthBrokerService
 	TailscaleService *service.TailscaleService
+	Session          *service.SessionsService
+	Identity         *service.IdentityService
 }
 
 func NewContextMiddleware(i ContextMiddlewareInput) *ContextMiddleware {
@@ -66,6 +68,8 @@ func NewContextMiddleware(i ContextMiddlewareInput) *ContextMiddleware {
 		auth:      i.AuthService,
 		broker:    i.BrokerService,
 		tailscale: i.TailscaleService,
+		session:   i.Session,
+		identity:  i.Identity,
 	}
 }
 
@@ -79,20 +83,18 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 		uuid, err := c.Cookie(m.runtime.SessionCookieName)
 
 		if err == nil {
-			userContext, cookie, err := m.cookieAuth(c.Request.Context(), uuid, c.ClientIP())
+			userContext, err := m.cookieAuth(c, uuid)
 
-			if err == nil {
-				if cookie != nil {
-					http.SetCookie(c.Writer, cookie)
-				}
-
+			if err == nil && userContext != nil {
 				m.log.App.Debug().Msgf("Authenticated user %s via session cookie", userContext.GetUsername())
 				c.Set("context", userContext)
 				c.Next()
 				return
 			}
 
-			m.log.App.Debug().Msgf("Error authenticating session cookie: %v", err)
+			if err != nil {
+				m.log.App.Debug().Err(err).Msg("Error authenticating session cookie")
+			}
 		}
 
 		authHeader := c.GetHeader("x-tinyauth-authorization")
@@ -110,7 +112,7 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 				return
 			}
 
-			userContext, headers, err := m.basicAuth(username, password)
+			userContext, err := m.basicAuth(c, username, password)
 
 			if err != nil {
 				m.log.App.Error().Msgf("Error authenticating basic auth: %v", err)
@@ -118,21 +120,17 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 				return
 			}
 
-			for k, v := range headers {
-				c.Header(k, v)
-			}
-
 			c.Set("context", userContext)
 			c.Next()
 			return
 		}
 
-		// Lastly check if we have a tailscale session to add
+		// Lastly, check if we have a tailscale session to add
 		if m.tailscale != nil {
 			tailscaleContext, err := m.tailscaleWhois(c.ClientIP())
 
 			if err != nil {
-				m.log.App.Error().Err(err).Msgf("Error performing tailscale whois for IP %s: %v", c.ClientIP(), err)
+				m.log.App.Error().Err(err).Msgf("Error performing Tailscale whois for IP %s: %v", c.ClientIP(), err)
 			}
 
 			if tailscaleContext != nil {
@@ -148,209 +146,204 @@ func (m *ContextMiddleware) Middleware() gin.HandlerFunc {
 	}
 }
 
-func (m *ContextMiddleware) cookieAuth(ctx context.Context, uuid string, ip string) (*model.UserContext, *http.Cookie, error) {
-	session, err := m.auth.GetSession(ctx, uuid)
+func (m *ContextMiddleware) cookieAuth(c *gin.Context, uuid string) (*model.UserContext, error) {
+	session, err := m.session.Get(c, uuid)
 
 	if err != nil {
-		return nil, nil, fmt.Errorf("error retrieving session: %w", err)
+		if errors.Is(err, service.ErrSessionNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("error retrieving session: %w", err)
 	}
 
-	userContext, err := new(model.UserContext).NewFromSession(session)
+	identity, err := m.identity.Load(c, session.Session.IdentityUUID)
 
 	if err != nil {
-		return nil, nil, fmt.Errorf("error creating user context from session: %w", err)
+		return nil, fmt.Errorf("error retrieving identity: %w", err)
 	}
 
-	if userContext.Provider == model.ProviderLocal &&
-		userContext.Local.TOTPPending {
-		return userContext, nil, nil
+	userContext, err := new(model.UserContext).NewFromSession(session, identity)
+
+	if err != nil {
+		return nil, fmt.Errorf("error creating user context from session: %w", err)
 	}
 
 	switch userContext.Provider {
 	case model.ProviderLocal:
-		user := m.auth.GetLocalUser(userContext.Local.Username)
+		// We extract the actual username from the provider user ID, which for local sessions
+		// is local:config-username
+		actualUsername, ok := strings.CutPrefix(userContext.GetProviderUserID(), "local:")
+
+		if !ok || actualUsername == "" {
+			return nil, fmt.Errorf("local user from session cookie has invalid provider user ID: %s", userContext.GetProviderUserID())
+		}
+
+		user := m.auth.GetLocalUser(actualUsername)
 
 		if user == nil {
-			return nil, nil, fmt.Errorf("local user not found")
+			return nil, fmt.Errorf("local user not found")
+		}
+
+		if userContext.Local.TOTPPending {
+			return userContext, nil
 		}
 
 		userContext.Local.Attributes = user.Attributes
 
-		if userContext.Local.Attributes.Name == "" {
-			userContext.Local.Attributes.Name = utils.Capitalize(user.Username)
+		if userContext.Local.Attributes.Name != "" {
+			userContext.Local.Name = userContext.Local.Attributes.Name
 		}
 
-		if userContext.Local.Attributes.Email == "" {
-			userContext.Local.Attributes.Email = utils.CompileUserEmail(user.Username, m.runtime.CookieDomain)
+		if userContext.Local.Attributes.Email != "" {
+			userContext.Local.Email = userContext.Local.Attributes.Email
 		}
 	case model.ProviderTailscale:
-		tailscaleContext, err := m.tailscaleWhois(ip)
+		tailscaleContext, err := m.tailscaleWhois(c.ClientIP())
 
 		if err != nil {
-			return nil, nil, fmt.Errorf("error performing tailscale whois: %w", err)
+			return nil, fmt.Errorf("error performing tailscale whois: %w", err)
 		}
 
 		if tailscaleContext == nil {
-			return nil, nil, fmt.Errorf("tailscale whois returned no result for IP: %s", ip)
+			return nil, fmt.Errorf("tailscale whois returned no result for IP: %s", c.ClientIP())
 		}
 
-		if tailscaleContext.Email != userContext.Tailscale.Email {
-			return nil, nil, fmt.Errorf("device owner mismatch, login again")
+		if identity.ProviderUserID != tailscaleContext.ProviderUserID {
+			return nil, fmt.Errorf("device owner mismatch, login again")
 		}
 
 		userContext.Tailscale = tailscaleContext
 	case model.ProviderLDAP:
-		search, err := m.auth.SearchUser(userContext.LDAP.Username)
+		user, err := m.auth.GetLDAPUser(userContext.LDAP.LookupUsername)
 
 		if err != nil {
-			return nil, nil, fmt.Errorf("error searching for ldap user: %w", err)
+			return nil, fmt.Errorf("error retrieving ldap user details: %w", err)
 		}
-
-		if search.Type != model.UserLDAP {
-			return nil, nil, fmt.Errorf("user from session cookie is not ldap")
-		}
-
-		user, err := m.auth.GetLDAPUser(search.Username)
-
-		if err != nil {
-			return nil, nil, fmt.Errorf("error retrieving ldap user details: %w", err)
+		if user.DN == "" || user.DN != identity.ProviderUserID {
+			return nil, errors.New("ldap user DN does not match session identity")
 		}
 
 		userContext.LDAP.Groups = user.Groups
-		if search.Name != "" {
-			userContext.LDAP.Name = search.Name
-		} else {
-			userContext.LDAP.Name = utils.Capitalize(userContext.LDAP.Username)
+		if user.Name != "" {
+			userContext.LDAP.Name = user.Name
 		}
 
-		userContext.LDAP.Email = utils.CompileUserEmail(userContext.LDAP.Username, m.runtime.CookieDomain)
-		if search.Email != "" {
-			userContext.LDAP.Email = search.Email
+		userContext.LDAP.Email = utils.CompileUserEmail(userContext.LDAP.LookupUsername, m.runtime.CookieDomain)
+		if user.Email != "" {
+			userContext.LDAP.Email = user.Email
 		}
 
 	case model.ProviderOAuth:
-		_, exists := m.broker.GetService(userContext.OAuth.ID)
+		_, exists := m.broker.GetService(userContext.OAuth.ProviderID)
 
 		if !exists {
-			return nil, nil, fmt.Errorf("oauth provider from session cookie not found: %s", userContext.OAuth.ID)
+			return nil, fmt.Errorf("oauth provider from session cookie not found: %s", userContext.OAuth.ProviderID)
 		}
 
-		if !m.auth.IsEmailWhitelisted(userContext.OAuth.ID, userContext.OAuth.Email) {
-			m.auth.DeleteSession(ctx, uuid)
-			return nil, nil, fmt.Errorf("email from session cookie not whitelisted: %s", userContext.OAuth.Email)
+		if !m.auth.IsEmailWhitelisted(userContext.OAuth.ProviderID, userContext.OAuth.Email) {
+			err := m.session.Delete(c, uuid)
+			if err != nil {
+				return nil, fmt.Errorf("error deleting session: %w", err)
+			}
+			return nil, fmt.Errorf("email from session cookie not whitelisted: %s", userContext.OAuth.Email)
 		}
+
+	default:
+		return nil, fmt.Errorf("unknown provider type: %s", userContext.Provider)
 	}
 
-	cookie, err := m.auth.RefreshSession(ctx, uuid)
+	refreshed, err := m.session.Refresh(c, uuid)
 
 	if err != nil {
-		return nil, nil, fmt.Errorf("error refreshing session: %w", err)
+		return nil, fmt.Errorf("error refreshing session: %w", err)
 	}
 
-	return userContext, cookie, nil
-}
-
-// basicAuth authenticates a local user and returns the user context with
-// any response headers to set.
-func (m *ContextMiddleware) basicAuth(username string, password string) (*model.UserContext, map[string]string, error) {
-	headers := make(map[string]string)
-	errLocked := errors.New("account locked")
-	userContext := new(model.UserContext)
-
-	var search *model.UserSearch
-
-	err := m.auth.WithLoginAttempt(username, func(actions cache.CacheStoreActions[service.LoginAttempt]) error {
-		locked, remaining := m.auth.IsAccountLocked(username, actions)
-
-		if locked {
-			m.log.App.Debug().Msgf("Account for user %s is locked for %d seconds, denying auth", username, remaining)
-			headers["x-tinyauth-lock-locked"] = "true"
-			headers["x-tinyauth-lock-reset"] = time.Now().Add(time.Duration(remaining) * time.Second).Format(time.RFC3339)
-			return errLocked
-		}
-
-		var err error
-		search, err = m.auth.SearchUser(username)
-
-		if err != nil {
-			if errors.Is(err, service.ErrUserNotFound) {
-				m.auth.DummyPasswordCheck(password)
-			}
-			return fmt.Errorf("error searching for user: %w", err)
-		}
-
-		err = m.auth.CheckUserPassword(*search, password)
-
-		if err != nil {
-			m.auth.RecordLoginAttempt(username, false, actions)
-			return fmt.Errorf("invalid password for basic auth user: %w", err)
-		}
-
-		if search.Type == model.UserLocal {
-			user := m.auth.GetLocalUser(username)
-
-			if user != nil && user.TOTPSecret != "" {
-				return fmt.Errorf("user with totp not allowed to login via basic auth: %s", username)
-			}
-		}
-
-		m.auth.RecordLoginAttempt(username, true, actions)
-
-		return nil
+	cookie := m.auth.CreateCookie(service.CreateCookieParams{
+		Name:      m.runtime.SessionCookieName,
+		Value:     refreshed.UUID,
+		ExpiresAt: time.Unix(refreshed.ExpiresAt, 0),
 	})
 
+	http.SetCookie(c.Writer, cookie)
+	return userContext, nil
+}
+
+// basicAuth authenticates a local or LDAP user for this request.
+func (m *ContextMiddleware) basicAuth(c *gin.Context, username, password string) (*model.UserContext, error) {
+	userContext := new(model.UserContext)
+	user, err := m.auth.Authenticate(username, password)
+
 	if err != nil {
-		if errors.Is(err, errLocked) {
-			return nil, headers, nil
+		if errors.Is(err, service.ErrUserNotFound) {
+			m.log.App.Warn().Str("username", username).Msg("User not found during login attempt")
+			m.log.AuditLoginFailure(username, "unknown", c.ClientIP(), "user not found")
+			return nil, errors.New("user not found")
 		}
-		return nil, nil, err
+		if locked, ok := errors.AsType[service.AccountLockedError](err); ok {
+			m.log.App.Warn().Str("username", username).Msg("Account is locked due to too many failed login attempts")
+			m.log.AuditLoginFailure(username, user.Type.String(), c.ClientIP(), "account locked")
+			c.Header("x-tinyauth-lock-locked", "true")
+			c.Header("x-tinyauth-lock-reset", locked.Until.Format(time.RFC3339))
+			return nil, errors.New("account locked")
+		}
+		if errors.Is(err, service.ErrUserInvalidPassword) {
+			m.log.App.Warn().Str("username", username).Msg("Invalid password during login attempt")
+			m.log.AuditLoginFailure(username, user.Type.String(), c.ClientIP(), "invalid password")
+			return nil, errors.New("invalid password")
+		}
+		m.log.App.Error().Err(err).Str("username", username).Msg("Error while trying to authenticate user")
+		return nil, fmt.Errorf("error authenticating user: %w", err)
 	}
 
-	switch search.Type {
-	case model.UserLocal:
-		user := m.auth.GetLocalUser(username)
-
-		if user == nil {
-			return nil, nil, fmt.Errorf("user not found locally: %s", username)
+	switch user.Type {
+	case model.UserTypeLocal:
+		if user.Local.TOTPSecret != "" {
+			return nil, errors.New("cannot use basic auth for totp users")
 		}
 
+		userContext.Provider = model.ProviderLocal
 		userContext.Local = &model.LocalContext{
 			BaseContext: model.BaseContext{
-				Username: user.Username,
-				Name:     utils.Capitalize(user.Username),
-				Email:    utils.CompileUserEmail(user.Username, m.runtime.CookieDomain),
+				ProviderUserID: "local:" + user.Local.Username,
+				Username:       user.Local.Username,
+				Name:           user.Local.Attributes.Name,
+				Email:          user.Local.Attributes.Email,
 			},
-			Attributes: user.Attributes,
-		}
-		userContext.Provider = model.ProviderLocal
-	case model.UserLDAP:
-		user, err := m.auth.GetLDAPUser(search.Username)
-
-		if err != nil {
-			return nil, nil, fmt.Errorf("error retrieving ldap user details: %w", err)
+			Attributes: user.Local.Attributes,
 		}
 
-		name := search.Name
-		if name == "" {
-			name = utils.Capitalize(username)
+		if userContext.Local.Name == "" {
+			userContext.Local.Name = utils.Capitalize(user.Local.Username)
 		}
+
+		if userContext.Local.Email == "" {
+			userContext.Local.Email = utils.CompileUserEmail(user.Local.Username, m.runtime.CookieDomain)
+		}
+	case model.UserTypeLDAP:
+		userContext.Provider = model.ProviderLDAP
 		userContext.LDAP = &model.LDAPContext{
 			BaseContext: model.BaseContext{
-				Username: username,
-				Name:     name,
+				ProviderUserID: user.LDAP.DN,
+				Username:       username,
+				Name:           user.LDAP.Name,
+				Email:          user.LDAP.Email,
 			},
-			Groups: user.Groups,
+			Groups:         user.LDAP.Groups,
+			LookupUsername: username,
 		}
-		userContext.Provider = model.ProviderLDAP
 
-		userContext.LDAP.Email = utils.CompileUserEmail(username, m.runtime.CookieDomain)
-		if search.Email != "" {
-			userContext.LDAP.Email = search.Email
+		if userContext.LDAP.Name == "" {
+			userContext.LDAP.Name = utils.Capitalize(username)
+		}
+
+		if user.LDAP.Email == "" {
+			userContext.LDAP.Email = utils.CompileUserEmail(username, m.runtime.CookieDomain)
 		}
 	}
 
 	userContext.Authenticated = true
-	return userContext, nil, nil
+	userContext.BasicAuth = true
+	return userContext, nil
 }
 
 func (m *ContextMiddleware) isIgnorePath(path string) bool {
@@ -380,13 +373,14 @@ func (m *ContextMiddleware) tailscaleWhois(ip string) (*model.TailscaleContext, 
 
 	uctx := model.TailscaleContext{
 		BaseContext: model.BaseContext{
-			Email: whois.LoginName,
-			Name:  whois.DisplayName,
+			ProviderUserID: whois.UserID,
+			Email:          whois.LoginName,
+			Name:           whois.DisplayName,
 		},
 		NodeName: whois.NodeName,
 	}
 
-	if m.config.Experimental.OAuthBridgeEnabled {
+	if m.config.Experimental.NoOAuthUserinfoGen {
 		uctx.BaseContext.Username = strings.SplitN(whois.LoginName, "@", 2)[0]
 	} else {
 		uctx.BaseContext.Username = strings.Replace(whois.LoginName, "@", "_", 1)

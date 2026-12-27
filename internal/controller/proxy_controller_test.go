@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tinyauthapp/tinyauth/internal/model"
-	"github.com/tinyauthapp/tinyauth/internal/repository/memory"
 	"github.com/tinyauthapp/tinyauth/internal/service"
 	"github.com/tinyauthapp/tinyauth/internal/test"
 	"github.com/tinyauthapp/tinyauth/internal/utils/logger"
@@ -36,9 +35,10 @@ func TestProxyController(t *testing.T) {
 			Provider:      model.ProviderLocal,
 			Local: &model.LocalContext{
 				BaseContext: model.BaseContext{
-					Username: "testuser",
-					Name:     "Testuser",
-					Email:    "testuser@example.com",
+					ProviderUserID: "local:testuser",
+					Username:       "testuser",
+					Name:           "Testuser",
+					Email:          "testuser@example.com",
 				},
 			},
 		})
@@ -51,9 +51,10 @@ func TestProxyController(t *testing.T) {
 			Provider:      model.ProviderLocal,
 			Local: &model.LocalContext{
 				BaseContext: model.BaseContext{
-					Username: "totpuser",
-					Name:     "Totpuser",
-					Email:    "totpuser@example.com",
+					ProviderUserID: "local:totpuser",
+					Username:       "totpuser",
+					Name:           "Totpuser",
+					Email:          "totpuser@example.com",
 				},
 			},
 		})
@@ -1046,16 +1047,9 @@ func TestProxyController(t *testing.T) {
 		},
 	}
 
-	store := memory.New()
-
 	ctx := context.TODO()
 	dg := ding.New(ctx)
 
-	broker := service.NewOAuthBrokerService(service.OAuthBrokerServiceInput{
-		Log:     log,
-		Runtime: &runtime,
-		Ctx:     ctx,
-	})
 	aclsService := service.NewAccessControlsService(service.AccessControlServiceInput{
 		Log:           log,
 		Config:        &cfg,
@@ -1093,22 +1087,19 @@ func TestProxyController(t *testing.T) {
 		Log:          log,
 		Config:       &cfg,
 		Runtime:      &runtime,
-		Ctx:          ctx,
 		Ding:         dg,
 		LDAP:         nil,
-		Queries:      store,
-		OAuthBroker:  broker,
 		Tailscale:    nil,
 		PolicyEngine: policyEngine,
 	})
 
 	require.NoError(t, err)
 
-	for _, test := range tests {
-		t.Run(test.description, func(t *testing.T) {
+	for _, tc := range tests {
+		t.Run(tc.description, func(tt *testing.T) {
 			router := gin.Default()
 
-			for _, m := range test.middlewares {
+			for _, m := range tc.middlewares {
 				router.Use(m)
 			}
 
@@ -1127,7 +1118,112 @@ func TestProxyController(t *testing.T) {
 				PolicyEngine:  policyEngine,
 			})
 
-			test.run(t, router, recorder)
+			tc.run(tt, router, recorder)
+		})
+	}
+}
+
+func TestProxyController_LocalIdentity(t *testing.T) {
+	cfg, runtime := test.CreateTestConfigs(t)
+
+	log := logger.NewLogger().WithTestConfig()
+	log.Init()
+
+	policy, err := service.NewPolicyEngine(service.PolicyEngineInput{Config: &cfg, Log: log})
+	require.NoError(t, err)
+
+	policy.RegisterRule(service.RuleUserAllowed, &service.UserAllowedRule{Log: log})
+	policy.RegisterRule(service.RuleAuthEnabled, &service.AuthEnabledRule{Log: log})
+	policy.RegisterRule(service.RuleIPAllowed, &service.IPAllowedRule{Log: log, Config: cfg})
+	policy.RegisterRule(service.RuleIPBypassed, &service.IPBypassedRule{Log: log, Config: cfg})
+
+	acls := service.NewAccessControlsService(service.AccessControlServiceInput{
+		Config:  &cfg,
+		Runtime: &runtime,
+		Log:     log,
+	})
+
+	user := model.UserContext{
+		Authenticated: true,
+		Provider:      model.ProviderLocal,
+		Local: &model.LocalContext{
+			BaseContext: model.BaseContext{
+				Username: "admin",
+				Name:     "Linked Name",
+				Email:    "alice@example.com",
+			},
+		},
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("context", &user)
+	})
+
+	NewProxyController(ProxyControllerInput{
+		Log:           log,
+		Config:        &cfg,
+		RuntimeConfig: &runtime,
+		RouterGroup:   router.Group("/api"),
+		ACLsService:   acls,
+		PolicyEngine:  policy,
+	})
+
+	testCases := []struct {
+		description string
+		id          string
+		allow       string
+		status      int
+	}{
+		{
+			description: "forward local name",
+			id:          "local:testuser",
+			status:      http.StatusOK,
+		},
+		{
+			description: "allow local name",
+			id:          "local:testuser",
+			allow:       "testuser",
+			status:      http.StatusOK,
+		},
+		{
+			description: "alias cannot grant access",
+			id:          "local:testuser",
+			allow:       "admin",
+			status:      http.StatusForbidden,
+		},
+		{
+			description: "missing local ID",
+			status:      http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			cfg.Apps["local"] = model.App{
+				Config: model.AppConfig{Domain: "local.example.com"},
+				Users:  model.AppUsers{Allow: tc.allow},
+			}
+			user.Local.ProviderUserID = tc.id
+
+			req := httptest.NewRequest(http.MethodGet, "/api/auth/traefik", nil)
+			req.Header.Set("x-forwarded-host", "local.example.com")
+			req.Header.Set("x-forwarded-proto", "https")
+			req.Header.Set("x-forwarded-uri", "/")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+
+			require.Equal(t, tc.status, recorder.Code)
+
+			if tc.status != http.StatusOK {
+				assert.Empty(t, recorder.Header().Get("Remote-User"))
+				return
+			}
+
+			assert.Equal(t, "testuser", recorder.Header().Get("Remote-User"))
+			assert.Equal(t, "Linked Name", recorder.Header().Get("Remote-Name"))
+			assert.Equal(t, "alice@example.com", recorder.Header().Get("Remote-Email"))
 		})
 	}
 }

@@ -3,6 +3,7 @@ package model
 import (
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -50,8 +51,8 @@ func TestContext(t *testing.T) {
 			expected:    true,
 		},
 		{
-			description: "IsBasicAuth returns true for ProviderBasicAuth",
-			context:     &UserContext{Provider: ProviderBasicAuth, Local: &LocalContext{}},
+			description: "IsBasicAuth recognizes LDAP users authenticated with Basic credentials",
+			context:     &UserContext{Provider: ProviderLDAP, LDAP: &LDAPContext{}, BasicAuth: true},
 			run:         func(t *testing.T, c *UserContext) any { return c.IsBasicAuth() },
 			expected:    true,
 		},
@@ -59,9 +60,16 @@ func TestContext(t *testing.T) {
 			description: "NewFromSession local session is authenticated and ProviderLocal",
 			context:     &UserContext{},
 			run: func(t *testing.T, c *UserContext) any {
-				got, err := c.NewFromSession(&repository.Session{
-					Username: "alice", Email: "alice@example.com", Name: "Alice",
-					Provider: "local",
+				got, err := c.NewFromSession(SessionGetResult{
+					Session: repository.Session{
+						CreatedAt: time.Now().Unix(),
+					},
+				}, IdentityResult{
+					Username:     "alice",
+					Email:        "alice@example.com",
+					Name:         "Alice",
+					Provider:     "local",
+					ProviderType: ProviderLocal,
 				})
 				require.NoError(t, err)
 				return [2]any{got.Provider, got.Authenticated}
@@ -72,8 +80,19 @@ func TestContext(t *testing.T) {
 			description: "NewFromSession local session with TotpPending is not authenticated",
 			context:     &UserContext{},
 			run: func(t *testing.T, c *UserContext) any {
-				got, err := c.NewFromSession(&repository.Session{
-					Username: "bob", Provider: "local", TotpPending: true,
+				got, err := c.NewFromSession(SessionGetResult{
+					Session: repository.Session{
+						CreatedAt: time.Now().Unix(),
+					},
+					SessionContext: SessionContext{
+						Local: SessionLocalContext{
+							TOTPPending: true,
+						},
+					},
+				}, IdentityResult{
+					Username:     "bob",
+					Provider:     "local",
+					ProviderType: ProviderLocal,
 				})
 				require.NoError(t, err)
 				return got.Authenticated
@@ -84,8 +103,14 @@ func TestContext(t *testing.T) {
 			description: "NewFromSession ldap session is ProviderLDAP",
 			context:     &UserContext{},
 			run: func(t *testing.T, c *UserContext) any {
-				got, err := c.NewFromSession(&repository.Session{
-					Username: "carol", Provider: "ldap",
+				got, err := c.NewFromSession(SessionGetResult{
+					Session: repository.Session{
+						CreatedAt: time.Now().Unix(),
+					},
+				}, IdentityResult{
+					Username:     "carol",
+					Provider:     "ldap",
+					ProviderType: ProviderLDAP,
 				})
 				require.NoError(t, err)
 				return got.Provider
@@ -96,12 +121,24 @@ func TestContext(t *testing.T) {
 			description: "NewFromSession unknown provider defaults to OAuth and populates oauth fields",
 			context:     &UserContext{},
 			run: func(t *testing.T, c *UserContext) any {
-				got, err := c.NewFromSession(&repository.Session{
-					Username: "dave", Provider: "github",
-					OAuthGroups: "devs,admins", OAuthSub: "sub-123", OAuthName: "GitHub",
+				got, err := c.NewFromSession(SessionGetResult{
+					Session: repository.Session{
+						CreatedAt: time.Now().Unix(),
+					},
+				}, IdentityResult{
+					Username:       "dave",
+					Provider:       "github",
+					ProviderType:   ProviderOAuth,
+					ProviderUserID: "sub-123",
+					IdentityContext: IdentityContext{
+						OAuth: IdentityOAuthContext{
+							DisplayName: "GitHub",
+							Groups:      "devs,admins",
+						},
+					},
 				})
 				require.NoError(t, err)
-				return [5]any{got.Provider, got.OAuth.ID, got.OAuth.Sub, got.OAuth.DisplayName, got.OAuth.Groups}
+				return [5]any{got.Provider, got.OAuth.ProviderID, got.OAuth.ProviderUserID, got.OAuth.DisplayName, got.OAuth.Groups}
 			},
 			expected: [5]any{ProviderOAuth, "github", "sub-123", "GitHub", []string{"devs", "admins"}},
 		},
@@ -117,10 +154,11 @@ func TestContext(t *testing.T) {
 			expected: [3]string{"alice", "alice@example.com", "Alice"},
 		},
 		{
-			description: "BasicAuth getters fall back to local fields",
+			description: "Basic Auth local users retain local profile fields",
 			context: &UserContext{
-				Provider: ProviderBasicAuth,
-				Local:    &LocalContext{BaseContext: BaseContext{Username: "bob", Email: "bob@example.com", Name: "Bob"}},
+				BasicAuth: true,
+				Provider:  ProviderLocal,
+				Local:     &LocalContext{BaseContext: BaseContext{Username: "bob", Email: "bob@example.com", Name: "Bob"}},
 			},
 			run: func(t *testing.T, c *UserContext) any {
 				return [3]string{c.GetUsername(), c.GetEmail(), c.GetName()}
@@ -156,10 +194,10 @@ func TestContext(t *testing.T) {
 			expected:    "local",
 		},
 		{
-			description: "ProviderName returns 'local' for ProviderBasicAuth",
-			context:     &UserContext{Provider: ProviderBasicAuth},
+			description: "ProviderName returns 'ldap' for LDAP users authenticated with Basic credentials",
+			context:     &UserContext{Provider: ProviderLDAP, BasicAuth: true},
 			run:         func(t *testing.T, c *UserContext) any { return c.GetProviderID() },
-			expected:    "local",
+			expected:    "ldap",
 		},
 		{
 			description: "ProviderName returns 'ldap' for ProviderLDAP",
@@ -171,7 +209,7 @@ func TestContext(t *testing.T) {
 			description: "ProviderName returns OAuth provider ID for ProviderOAuth",
 			context: &UserContext{
 				Provider: ProviderOAuth,
-				OAuth:    &OAuthContext{ID: "github"},
+				OAuth:    &OAuthContext{ProviderID: "github"},
 			},
 			run:      func(t *testing.T, c *UserContext) any { return c.GetProviderID() },
 			expected: "github",
@@ -270,6 +308,133 @@ func TestContext(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.description, func(t *testing.T) {
 			assert.Equal(t, test.expected, test.run(t, test.context))
+		})
+	}
+}
+
+func TestUserContext_GetProviderUserID(t *testing.T) {
+	testCases := []struct {
+		description string
+		provider    ProviderType
+		id          string
+	}{
+		{
+			description: "local username keeps prefix",
+			provider:    ProviderLocal,
+			id:          "local:alice",
+		},
+		{
+			description: "OAuth subject is unchanged",
+			provider:    ProviderOAuth,
+			id:          "local:alice",
+		},
+		{
+			description: "LDAP DN is unchanged",
+			provider:    ProviderLDAP,
+			id:          "uid=alice,dc=example,dc=com",
+		},
+		{
+			description: "Tailscale user ID is unchanged",
+			provider:    ProviderTailscale,
+			id:          "tailscale-alice",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			context, err := new(UserContext).NewFromSession(SessionGetResult{}, IdentityResult{
+				ProviderType:   tc.provider,
+				ProviderUserID: tc.id,
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.id, context.GetProviderUserID())
+		})
+	}
+}
+
+func TestUserContext_GetAuthUsername(t *testing.T) {
+	testCases := []struct {
+		description string
+		provider    ProviderType
+		id          string
+		username    string
+		basicAuth   bool
+		expect      string
+		expectErr   bool
+	}{
+		{
+			description: "local identity overrides linked username",
+			provider:    ProviderLocal,
+			id:          "local:alice",
+			username:    "admin",
+			expect:      "alice",
+		},
+		{
+			description: "basic auth uses local identity",
+			provider:    ProviderLocal,
+			id:          "local:alice",
+			username:    "admin",
+			basicAuth:   true,
+			expect:      "alice",
+		},
+		{
+			description: "missing local ID is rejected",
+			provider:    ProviderLocal,
+			username:    "admin",
+			expectErr:   true,
+		},
+		{
+			description: "wrong local prefix is rejected",
+			provider:    ProviderLocal,
+			id:          "alice",
+			username:    "admin",
+			expectErr:   true,
+		},
+		{
+			description: "empty local username is rejected",
+			provider:    ProviderLocal,
+			id:          "local:",
+			username:    "admin",
+			expectErr:   true,
+		},
+		{
+			description: "OAuth username is unchanged",
+			provider:    ProviderOAuth,
+			id:          "subject-123",
+			username:    "alice",
+			expect:      "alice",
+		},
+		{
+			description: "LDAP username is not its DN",
+			provider:    ProviderLDAP,
+			id:          "uid=alice,dc=example,dc=com",
+			username:    "alice",
+			expect:      "alice",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.description, func(t *testing.T) {
+			ctx, err := new(UserContext).NewFromSession(SessionGetResult{}, IdentityResult{
+				ProviderType:   tc.provider,
+				ProviderUserID: tc.id,
+				Username:       tc.username,
+			})
+			require.NoError(t, err)
+
+			ctx.BasicAuth = tc.basicAuth
+
+			username, err := ctx.GetAuthUsername()
+
+			if tc.expectErr {
+				require.Error(t, err)
+				assert.Empty(t, username)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.expect, username)
 		})
 	}
 }

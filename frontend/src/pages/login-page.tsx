@@ -20,7 +20,7 @@ import { useAppContext } from "@/context/app-context";
 import { useUserContext } from "@/context/user-context";
 import { LoginSchema } from "@/schemas/login-schema";
 import { useMutation } from "@tanstack/react-query";
-import axios, { AxiosError } from "axios";
+import { AxiosError } from "axios";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation } from "react-router";
@@ -30,6 +30,7 @@ import {
   useScreenParams,
 } from "@/lib/hooks/screen-params";
 import { useLoginFor } from "@/lib/hooks/login-for";
+import { useApi } from "@/lib/hooks/api";
 
 const iconMap: Record<string, React.ReactNode> = {
   google: <GoogleIcon />,
@@ -40,6 +41,7 @@ const iconMap: Record<string, React.ReactNode> = {
 };
 
 export const LoginPage = () => {
+  const api = useApi();
   const { auth, tailscale } = useUserContext();
   const {
     ui,
@@ -96,7 +98,7 @@ export const LoginPage = () => {
     variables: oauthVariables,
   } = useMutation({
     mutationFn: (provider: string) => {
-      return axios.get(`/api/oauth/url/${provider}${compiledParams}`);
+      return api.get(`oauth/url/${provider}${compiledParams}`);
     },
     mutationKey: ["oauth"],
     onSuccess: (data) => {
@@ -123,7 +125,7 @@ export const LoginPage = () => {
   });
 
   const { mutate: loginMutate, isPending: loginIsPending } = useMutation({
-    mutationFn: (values: LoginSchema) => axios.post("/api/user/login", values),
+    mutationFn: (values: LoginSchema) => api.post("user/login", values),
     mutationKey: ["login"],
     onSuccess: (data) => {
       if (data.data.totpPending) {
@@ -151,7 +153,7 @@ export const LoginPage = () => {
 
   const { mutate: tailscaleMutate, isPending: tailscaleIsPending } =
     useMutation({
-      mutationFn: () => axios.post("/api/user/tailscale"),
+      mutationFn: () => api.post("user/tailscale"),
       mutationKey: ["tailscale"],
       onSuccess: () => {
         toast.success(t("loginSuccessTitle"), {

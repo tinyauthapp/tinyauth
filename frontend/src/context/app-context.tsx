@@ -1,35 +1,42 @@
-import {
-  appContextSchema,
-  AppContextSchema,
-} from "@/schemas/app-context-schema";
-import { createContext, useContext } from "react";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { appContextSchema, type AppContextSchema } from "@/schemas/app-context-schema";
+import { createContext, useCallback, useContext } from "react";
+import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import axios from "axios";
 
-const AppContext = createContext<AppContextSchema | null>(null);
+const appQuery = queryOptions({
+  queryKey: ["app"],
+  queryFn: async ({ signal }) => {
+    const { data } = await axios.get("/api/context/app", { signal });
+    return appContextSchema.parse(data);
+  },
+});
+
+type AppContextValue = AppContextSchema & {
+  refresh: () => Promise<AppContextSchema | undefined>;
+};
+
+const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppContextProvider = ({
   children,
 }: {
   children: React.ReactNode;
 }) => {
-  const { isFetching, data, error } = useSuspenseQuery({
-    queryKey: ["app"],
-    queryFn: () => axios.get("/api/context/app").then((res) => res.data),
-  });
+  const { isFetching, data, error, refetch } = useSuspenseQuery(appQuery);
+  const refresh = useCallback(async () => {
+    // A request started before the 403 may still carry the expired cookie.
+    const result = await refetch({ cancelRefetch: true, throwOnError: true });
+    return result.data;
+  }, [refetch]);
 
   if (error && !isFetching) {
     throw error;
   }
 
-  const validated = appContextSchema.safeParse(data);
-
-  if (validated.success === false) {
-    throw validated.error;
-  }
-
   return (
-    <AppContext.Provider value={validated.data}>{children}</AppContext.Provider>
+    <AppContext.Provider value={{ ...data, refresh }}>
+      {children}
+    </AppContext.Provider>
   );
 };
 
