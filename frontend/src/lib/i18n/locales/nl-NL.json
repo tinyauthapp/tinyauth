@@ -4,6 +4,7 @@
   "loginDivider": "Of",
   "loginUsername": "Gebruikersnaam",
   "loginPassword": "Wachtwoord",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Log in",
   "loginFailTitle": "Mislukt om in te loggen",
   "loginFailSubtitle": "Controleer je gebruikersnaam en wachtwoord",
