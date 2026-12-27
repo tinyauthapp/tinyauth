@@ -4,6 +4,7 @@
   "loginDivider": "或",
   "loginUsername": "用户名",
   "loginPassword": "密码",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "登录",
   "loginFailTitle": "登录失败",
   "loginFailSubtitle": "请检查您的用户名和密码",
