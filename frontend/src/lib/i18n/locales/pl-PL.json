@@ -4,6 +4,7 @@
   "loginDivider": "Lub",
   "loginUsername": "Nazwa użytkownika",
   "loginPassword": "Hasło",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Zaloguj się",
   "loginFailTitle": "Nie udało się zalogować",
   "loginFailSubtitle": "Sprawdź swoją nazwę użytkownika i hasło",
