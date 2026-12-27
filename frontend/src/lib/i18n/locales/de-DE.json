@@ -4,6 +4,7 @@
   "loginDivider": "Oder",
   "loginUsername": "Benutzername",
   "loginPassword": "Passwort",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Anmelden",
   "loginFailTitle": "Login fehlgeschlagen",
   "loginFailSubtitle": "Bitte überprüfe deinen Benutzernamen und Passwort",
