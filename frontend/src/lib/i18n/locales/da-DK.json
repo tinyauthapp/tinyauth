@@ -4,6 +4,7 @@
   "loginDivider": "Eller",
   "loginUsername": "Brugernavn",
   "loginPassword": "Adgangskode",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Log ind",
   "loginFailTitle": "Login mislykkedes",
   "loginFailSubtitle": "Tjek venligst dit brugernavn og adgangskode",
