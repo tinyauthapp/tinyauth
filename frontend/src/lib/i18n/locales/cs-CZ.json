@@ -4,6 +4,7 @@
   "loginDivider": "Nebo",
   "loginUsername": "Uživatelské jméno",
   "loginPassword": "Heslo",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Přihlásit",
   "loginFailTitle": "Přihlášení se nezdařilo",
   "loginFailSubtitle": "Zkontrolujte prosím své uživatelské jméno a heslo",
