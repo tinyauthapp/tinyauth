@@ -4,6 +4,7 @@
   "loginDivider": "O",
   "loginUsername": "Usuario",
   "loginPassword": "Contraseña",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Iniciar sesión",
   "loginFailTitle": "Fallo al iniciar sesión",
   "loginFailSubtitle": "Por favor revise su usuario y contraseña",
