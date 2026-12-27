@@ -60,6 +60,11 @@ type OIDCServiceInput struct {
 }
 
 func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
+	// if no clients return
+	if len(i.Config.OIDC.Clients) == 0 {
+		return nil, nil
+	}
+
 	// service
 	svc := OIDCService{
 		log:          i.Log,
@@ -121,7 +126,9 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 	}
 
 	// cache store
-	cacheStore := newMorfoCacheWrapper(cache.NewCacheStore[[]byte](0))
+	cacheStore := cache.NewCacheStore[[]byte](0)
+	cacheWrapper := newMorfoCacheWrapper(cacheStore)
+	svc.cache = cacheStore
 
 	// db store
 	dbStore := newMorfoDatabaseWrapper(i.StoreFactory)
@@ -141,6 +148,8 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 		TokenExpiry:       time.Duration(i.Config.Auth.SessionExpiry) * time.Second,
 		UserInfoInIDToken: i.Config.OIDC.UserInfoInIDToken,
 		Clients:           clients,
+		// only support code, implicit later
+		ResponseTypes: []morfo.ResponseType{morfo.ResponseTypeCode},
 
 		Discovery: morfo.Discovery{
 			AuthorizationPath:    "/authorize",
@@ -164,7 +173,7 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 			Logout: svc.handleLogout,
 		},
 
-		Cache:   cacheStore,
+		Cache:   cacheWrapper,
 		Storage: dbStore,
 	})
 
@@ -193,7 +202,6 @@ func (service *OIDCService) Routes(main *gin.RouterGroup, group *gin.RouterGroup
 	oidc.POST("/token", service.wrapHandler(service.morfo.TokenHandler))
 	oidc.POST("/userinfo", service.wrapHandler(service.morfo.UserInfoHandler))
 	oidc.GET("/userinfo", service.wrapHandler(service.morfo.UserInfoHandler))
-	oidc.POST("/end-session", service.wrapHandler(service.morfo.EndSessionHandler))
 	oidc.GET("/end-session", service.wrapHandler(service.morfo.EndSessionHandler))
 }
 

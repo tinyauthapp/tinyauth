@@ -19,6 +19,8 @@ type OIDCControllerInput struct {
 
 func NewOIDCController(i OIDCControllerInput) *OIDCController {
 	controller := &OIDCController{}
-	i.OIDCService.Routes(i.MainRouter, i.RouterGroup)
+	if i.OIDCService != nil {
+		i.OIDCService.Routes(i.MainRouter, i.RouterGroup)
+	}
 	return controller
 }
