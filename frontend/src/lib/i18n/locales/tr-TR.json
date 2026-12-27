@@ -4,6 +4,7 @@
   "loginDivider": "Ya da",
   "loginUsername": "Kullanıcı Adı",
   "loginPassword": "Şifre",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Giriş Yap",
   "loginFailTitle": "Giriş yapılamadı",
   "loginFailSubtitle": "Lütfen kullanıcı adınızı ve şifrenizi kontrol edin",
