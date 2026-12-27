@@ -4,6 +4,7 @@
   "loginDivider": "Eller",
   "loginUsername": "Användarnamn",
   "loginPassword": "Lösenord",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Logga in",
   "loginFailTitle": "Kunde inte logga in",
   "loginFailSubtitle": "Kontrollera ditt användarnamn och lösenord",
