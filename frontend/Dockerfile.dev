@@ -1,4 +1,4 @@
-FROM node:26.1-alpine3.23@sha256:e71ac5e964b9201072425d59d2e876359efa25dc96bb1768cb73295728d6e4ea
+FROM node:26.14-alpine3.23@sha256:b8c56f4bf34a261b6f580d6b0bc56cee3bd0271208a8457935d47d5778b411cc
 
 RUN npm install -g pnpm@11.1.2
 
