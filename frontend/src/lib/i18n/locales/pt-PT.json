@@ -4,6 +4,7 @@
   "loginDivider": "Ou",
   "loginUsername": "Nome de utilizador",
   "loginPassword": "Palavra-passe",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Iniciar sessão",
   "loginFailTitle": "Falha ao iniciar sessão",
   "loginFailSubtitle": "Verifica o nome de utilizador e a palavra-passe",
