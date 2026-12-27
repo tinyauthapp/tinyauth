@@ -4,6 +4,7 @@
   "loginDivider": "Vagy",
   "loginUsername": "Felhasználónév",
   "loginPassword": "Jelszó",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Bejelentkezés",
   "loginFailTitle": "Sikertelen bejelentkezés",
   "loginFailSubtitle": "Kérjük, ellenőrizze a felhasználónevét és jelszavát",
