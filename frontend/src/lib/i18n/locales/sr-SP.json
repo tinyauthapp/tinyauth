@@ -4,6 +4,7 @@
   "loginDivider": "Или",
   "loginUsername": "Корисничко име",
   "loginPassword": "Лозинка",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Пријава",
   "loginFailTitle": "Неуспешна пријава",
   "loginFailSubtitle": "Молим вас проверите ваше корисничко име и лозинку",
