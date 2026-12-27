@@ -4,6 +4,7 @@
   "loginDivider": "أو",
   "loginUsername": "اسم المستخدم",
   "loginPassword": "كلمة المرور",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "تسجيل الدخول",
   "loginFailTitle": "فشل تسجيل الدخول",
   "loginFailSubtitle": "الرجاء التحقق من اسم المستخدم وكلمة المرور",
