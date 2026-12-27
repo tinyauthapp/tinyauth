@@ -4,6 +4,7 @@
   "loginDivider": "Ou",
   "loginUsername": "Nom d'utilisateur",
   "loginPassword": "Mot de passe",
+  "loginPasswordToggle": "Toggle password visibility",
   "loginSubmit": "Se connecter",
   "loginFailTitle": "Échec de la connexion",
   "loginFailSubtitle": "Veuillez vérifier votre nom d'utilisateur et votre mot de passe",
