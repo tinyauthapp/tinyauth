@@ -58,6 +58,7 @@ func TestCSRFMiddleware(t *testing.T) {
 	router.POST("/api/oidc/token", handler)
 	router.GET("/api/oidc/token", handler)
 	router.Any("/api/auth/:proxy", handler)
+	router.Any("/api/auth/:proxy/*path", handler)
 
 	// Obtain a matching cookie and token the same way the frontend does.
 	bootstrap := httptest.NewRecorder()
@@ -137,6 +138,13 @@ func TestCSRFMiddleware(t *testing.T) {
 			description:    "Forward-auth accepts any proxy method without a token",
 			method:         "PATCH",
 			path:           "/api/auth/envoy",
+			expectedStatus: http.StatusOK,
+			expectedBody:   "handled",
+		},
+		{
+			description:    "Forward-auth with the original path appended accepts any method without a token",
+			method:         "PATCH",
+			path:           "/api/auth/envoy/hello?foo=bar",
 			expectedStatus: http.StatusOK,
 			expectedBody:   "handled",
 		},
