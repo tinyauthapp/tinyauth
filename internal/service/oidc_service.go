@@ -40,10 +40,11 @@ var (
 )
 
 var (
-	ErrTokenNotFound = errors.New("token_not_found")
-	ErrTokenExpired  = errors.New("token_expired")
-	ErrInvalidClient = errors.New("invalid_client")
-	ErrOIDCBasicAuth = errors.New("basic auth is not supported for OIDC user authorization")
+	ErrTokenNotFound     = errors.New("token_not_found")
+	ErrTokenExpired      = errors.New("token_expired")
+	ErrInvalidClient     = errors.New("invalid_client")
+	ErrRefreshTokenReuse = errors.New("refresh_token_reuse")
+	ErrOIDCBasicAuth     = errors.New("basic auth is not supported for OIDC user authorization")
 )
 
 type OIDCPrompt string
@@ -151,6 +152,10 @@ type UsedCodeEntry struct {
 	Sub string
 }
 
+type RotatedRefreshTokenEntry struct {
+	Sub string
+}
+
 type OIDCService struct {
 	log          *logger.Logger
 	config       *model.Config
@@ -163,9 +168,10 @@ type OIDCService struct {
 	issuer     string
 
 	caches struct {
-		code      *cache.CacheStore[AuthorizeCodeEntry]
-		usedCode  *cache.CacheStore[UsedCodeEntry]
-		authorize *cache.CacheStore[AuthorizeRequest]
+		code                *cache.CacheStore[AuthorizeCodeEntry]
+		usedCode            *cache.CacheStore[UsedCodeEntry]
+		rotatedRefreshToken *cache.CacheStore[RotatedRefreshTokenEntry]
+		authorize           *cache.CacheStore[AuthorizeRequest]
 	}
 
 	mus struct {
@@ -355,10 +361,12 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 	// Create caches
 	codeCache := cache.NewCacheStore[AuthorizeCodeEntry](256)
 	usedCode := cache.NewCacheStore[UsedCodeEntry](256)
+	rotatedRefreshToken := cache.NewCacheStore[RotatedRefreshTokenEntry](256)
 	authorize := cache.NewCacheStore[AuthorizeRequest](256)
 
 	service.caches.code = codeCache
 	service.caches.usedCode = usedCode
+	service.caches.rotatedRefreshToken = rotatedRefreshToken
 	service.caches.authorize = authorize
 
 	// Start cache cleanup routine
@@ -371,6 +379,7 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 			case <-ticker.C:
 				service.caches.code.Sweep()
 				service.caches.usedCode.Sweep()
+				service.caches.rotatedRefreshToken.Sweep()
 				service.caches.authorize.Sweep()
 			case <-ctx.Done():
 				return
@@ -699,10 +708,25 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 		return nil, err
 	}
 
-	entry, err := store.GetOIDCSessionByRefreshTokenHash(ctx, service.Hash(refreshToken))
+	refreshTokenHash := service.Hash(refreshToken)
+
+	entry, err := store.GetOIDCSessionByRefreshTokenHash(ctx, refreshTokenHash)
 
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
+			// The token matches no live session. If it was rotated out by an
+			// earlier refresh it is being replayed: revoke the session it
+			// belonged to, mirroring the authorization code reuse handling.
+			if sub, ok := service.rotatedRefreshTokenSub(refreshTokenHash); ok {
+				service.log.App.Warn().Str("sub", sub).Msg("Refresh token reuse detected, revoking session")
+
+				if err := store.DeleteOIDCSessionBySub(ctx, sub); err != nil {
+					service.log.App.Error().Err(err).Msg("Failed to delete session for reused refresh token")
+				}
+
+				return nil, ErrRefreshTokenReuse
+			}
+
 			return nil, ErrTokenNotFound
 		}
 		return nil, fmt.Errorf("failed to refresh access token: %w", err)
@@ -757,20 +781,33 @@ func (service *OIDCService) RefreshAccessToken(ctx context.Context, refreshToken
 	}
 
 	_, err = store.UpdateOIDCSession(ctx, repository.UpdateOIDCSessionParams{
-		Sub:                   entry.Sub,
-		AccessTokenHash:       service.Hash(accessToken),
-		RefreshTokenHash:      service.Hash(newRefreshToken),
-		Scope:                 entry.Scope,
-		ClientID:              entry.ClientID,
-		TokenExpiresAt:        tokenExpiresAt,
-		RefreshTokenExpiresAt: refreshTokenExpiresAt,
-		Nonce:                 entry.Nonce,
-		UserinfoJson:          string(userInfoJson),
+		Sub:                      entry.Sub,
+		AccessTokenHash:          service.Hash(accessToken),
+		RefreshTokenHash:         service.Hash(newRefreshToken),
+		Scope:                    entry.Scope,
+		ClientID:                 entry.ClientID,
+		TokenExpiresAt:           tokenExpiresAt,
+		RefreshTokenExpiresAt:    refreshTokenExpiresAt,
+		Nonce:                    entry.Nonce,
+		UserinfoJson:             string(userInfoJson),
+		ExpectedRefreshTokenHash: refreshTokenHash,
 	})
 
 	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			// The update only applies while the stored hash still matches
+			// the presented token, so no matching row means a concurrent
+			// refresh rotated the token first. The session now belongs to
+			// that rotation and is left alone; if the presented token is
+			// replayed again, the reuse check above revokes the session.
+			return nil, ErrRefreshTokenReuse
+		}
 		return nil, fmt.Errorf("failed to refresh access token: %w", err)
 	}
+
+	// Remember the rotated-out token so a later replay is recognised as
+	// reuse and revokes the session.
+	service.markRefreshTokenRotated(refreshTokenHash, entry.Sub, entry.RefreshTokenExpiresAt)
 
 	return &tokenResponse, nil
 }
@@ -1000,6 +1037,33 @@ func (service *OIDCService) MarkCodeAsUsed(codeHash string, sub string) {
 		Sub: sub,
 	}
 	service.caches.usedCode.Set(codeHash, entry, 2*time.Minute)
+}
+
+// rotatedRefreshTokenSub returns the subject a rotated-out refresh token
+// belonged to, mirroring IsCodeUsed for authorization codes.
+func (service *OIDCService) rotatedRefreshTokenSub(refreshTokenHash string) (string, bool) {
+	entry, ok := service.caches.rotatedRefreshToken.Get(refreshTokenHash)
+
+	if !ok {
+		return "", false
+	}
+
+	return entry.Sub, true
+}
+
+// markRefreshTokenRotated records a rotated-out refresh token for the rest
+// of its original lifetime so a later replay is recognised as reuse.
+func (service *OIDCService) markRefreshTokenRotated(refreshTokenHash string, sub string, expiresAt int64) {
+	ttl := time.Until(time.Unix(expiresAt, 0))
+
+	if ttl <= 0 {
+		return
+	}
+
+	entry := RotatedRefreshTokenEntry{
+		Sub: sub,
+	}
+	service.caches.rotatedRefreshToken.Set(refreshTokenHash, entry, ttl)
 }
 
 func (service *OIDCService) DeleteSessionBySub(ctx context.Context, sub string) error {

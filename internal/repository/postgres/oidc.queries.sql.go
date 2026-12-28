@@ -230,20 +230,21 @@ UPDATE "oidc_sessions" SET
     "refresh_token_expires_at" = $6,
     "nonce" = $7,
     "userinfo_json" = $8
-WHERE "sub" = $9
+WHERE "sub" = $9 AND "refresh_token_hash" = $10
 RETURNING sub, access_token_hash, refresh_token_hash, scope, client_id, token_expires_at, refresh_token_expires_at, nonce, userinfo_json
 `
 
 type UpdateOIDCSessionParams struct {
-	AccessTokenHash       string
-	RefreshTokenHash      string
-	Scope                 string
-	ClientID              string
-	TokenExpiresAt        int64
-	RefreshTokenExpiresAt int64
-	Nonce                 string
-	UserinfoJson          string
-	Sub                   string
+	AccessTokenHash          string
+	RefreshTokenHash         string
+	Scope                    string
+	ClientID                 string
+	TokenExpiresAt           int64
+	RefreshTokenExpiresAt    int64
+	Nonce                    string
+	UserinfoJson             string
+	Sub                      string
+	ExpectedRefreshTokenHash string
 }
 
 func (q *Queries) UpdateOIDCSession(ctx context.Context, arg UpdateOIDCSessionParams) (OIDCSession, error) {
@@ -257,6 +258,7 @@ func (q *Queries) UpdateOIDCSession(ctx context.Context, arg UpdateOIDCSessionPa
 		arg.Nonce,
 		arg.UserinfoJson,
 		arg.Sub,
+		arg.ExpectedRefreshTokenHash,
 	)
 	var i OIDCSession
 	err := row.Scan(
