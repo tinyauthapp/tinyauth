@@ -887,8 +887,17 @@ func (service *OIDCService) DeleteOldSession(ctx context.Context, sub string) er
 }
 
 func (service *OIDCService) cleanupRoutine(ctx context.Context) {
+	service.cleanupLoop(ctx, service.storeFactory.ProvideStore, 30*time.Minute)
+}
+
+// cleanupLoop is the body of cleanupRoutine with the store provider and
+// the tick interval as parameters, so tests can drive it with a failing
+// provider and a short interval. A failed tick is logged and skipped:
+// the loop only stops when the context is cancelled, matching the
+// dbCleanupRoutine in the bootstrap package.
+func (service *OIDCService) cleanupLoop(ctx context.Context, provideStore func() (repository.Store, error), interval time.Duration) {
 	service.log.App.Debug().Msg("Starting OIDC cleanup routine")
-	ticker := time.NewTicker(30 * time.Minute)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -898,11 +907,11 @@ func (service *OIDCService) cleanupRoutine(ctx context.Context) {
 
 			currentTime := time.Now().Unix()
 
-			store, err := service.storeFactory.ProvideStore()
+			store, err := provideStore()
 
 			if err != nil {
-				service.log.App.Warn().Err(err).Msg("Failed to get OIDC store")
-				return
+				service.log.App.Error().Err(err).Msg("Failed to get OIDC store")
+				continue
 			}
 
 			// Limitation of sqlc, meaning we need to specify a timestamp for both token and refresh token expiry
