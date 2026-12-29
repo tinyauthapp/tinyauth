@@ -18,6 +18,10 @@ var OverrideProviders = map[string]string{
 	"github": "GitHub",
 }
 
+var ProvidersWithoutGroups = map[string]bool{
+	"google": true,
+}
+
 var ReservedProviderNames = []string{"local", "ldap", "tailscale"}
 
 const SessionCookieName = "tinyauth-session"

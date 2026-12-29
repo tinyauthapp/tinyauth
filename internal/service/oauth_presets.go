@@ -17,7 +17,7 @@ func newGoogleOAuthService(config model.OAuthServiceConfig, ctx context.Context)
 }
 
 func newGitHubOAuthService(config model.OAuthServiceConfig, ctx context.Context) *OAuthService {
-	scopes := []string{"read:user", "user:email"}
+	scopes := []string{"read:user", "user:email", "read:org"}
 	config.Scopes = scopes
 	config.AuthURL = endpoints.GitHub.AuthURL
 	config.TokenURL = endpoints.GitHub.TokenURL
