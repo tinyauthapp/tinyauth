@@ -30,32 +30,28 @@ func TestProxyController(t *testing.T) {
 	Mozilla/5.0 (Linux; Android 8.0.0; SM-G955U Build/R16NW) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Mobile Safari/537.36`
 
 	simpleCtx := func(c *gin.Context) {
-		c.Set("context", &model.UserContext{
+		c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 			Authenticated: true,
 			Provider:      model.ProviderLocal,
 			Local: &model.LocalContext{
-				BaseContext: model.BaseContext{
-					ProviderUserID: "local:testuser",
-					Username:       "testuser",
-					Name:           "Testuser",
-					Email:          "testuser@example.com",
-				},
+				ProviderUserID: "local:testuser",
+				Username:       "testuser",
+				Name:           "Testuser",
+				Email:          "testuser@example.com",
 			},
 		})
 		c.Next()
 	}
 
 	simpleCtxTotp := func(c *gin.Context) {
-		c.Set("context", &model.UserContext{
+		c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 			Authenticated: true,
 			Provider:      model.ProviderLocal,
 			Local: &model.LocalContext{
-				BaseContext: model.BaseContext{
-					ProviderUserID: "local:totpuser",
-					Username:       "totpuser",
-					Name:           "Totpuser",
-					Email:          "totpuser@example.com",
-				},
+				ProviderUserID: "local:totpuser",
+				Username:       "totpuser",
+				Name:           "Totpuser",
+				Email:          "totpuser@example.com",
 			},
 		})
 		c.Next()
@@ -705,20 +701,18 @@ func TestProxyController(t *testing.T) {
 		{
 			description: "OAuth allowed group",
 			middlewares: []gin.HandlerFunc{
-				func(ctx *gin.Context) {
-					ctx.Set("context", &model.UserContext{
+				func(c *gin.Context) {
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 						Authenticated: true,
 						Provider:      model.ProviderOAuth,
 						OAuth: &model.OAuthContext{
-							BaseContext: model.BaseContext{
-								Username: "testuser",
-								Name:     "Testuser",
-								Email:    "testuser@example.com",
-							},
-							Groups: []string{"group1"},
+							Username: "testuser",
+							Name:     "Testuser",
+							Email:    "testuser@example.com",
+							Groups:   []string{"group1"},
 						},
 					})
-					ctx.Next()
+					c.Next()
 				},
 			},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
@@ -737,20 +731,18 @@ func TestProxyController(t *testing.T) {
 		{
 			description: "OAuth not in required groups and non browser",
 			middlewares: []gin.HandlerFunc{
-				func(ctx *gin.Context) {
-					ctx.Set("context", &model.UserContext{
+				func(c *gin.Context) {
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 						Authenticated: true,
 						Provider:      model.ProviderOAuth,
 						OAuth: &model.OAuthContext{
-							BaseContext: model.BaseContext{
-								Username: "testuser",
-								Name:     "Testuser",
-								Email:    "testuser@example.com",
-							},
-							Groups: []string{"group3"},
+							Username: "testuser",
+							Name:     "Testuser",
+							Email:    "testuser@example.com",
+							Groups:   []string{"group3"},
 						},
 					})
-					ctx.Next()
+					c.Next()
 				},
 			},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
@@ -772,20 +764,18 @@ func TestProxyController(t *testing.T) {
 		{
 			description: "OAuth not in required groups and browser",
 			middlewares: []gin.HandlerFunc{
-				func(ctx *gin.Context) {
-					ctx.Set("context", &model.UserContext{
+				func(c *gin.Context) {
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 						Authenticated: true,
 						Provider:      model.ProviderOAuth,
 						OAuth: &model.OAuthContext{
-							BaseContext: model.BaseContext{
-								Username: "testuser",
-								Name:     "Testuser",
-								Email:    "testuser@example.com",
-							},
-							Groups: []string{"group3"},
+							Username: "testuser",
+							Name:     "Testuser",
+							Email:    "testuser@example.com",
+							Groups:   []string{"group3"},
 						},
 					})
-					ctx.Next()
+					c.Next()
 				},
 			},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
@@ -805,20 +795,18 @@ func TestProxyController(t *testing.T) {
 		{
 			description: "LDAP allowed group",
 			middlewares: []gin.HandlerFunc{
-				func(ctx *gin.Context) {
-					ctx.Set("context", &model.UserContext{
+				func(c *gin.Context) {
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 						Authenticated: true,
 						Provider:      model.ProviderLDAP,
 						LDAP: &model.LDAPContext{
-							BaseContext: model.BaseContext{
-								Username: "testuser",
-								Name:     "Testuser",
-								Email:    "testuser@example.com",
-							},
-							Groups: []string{"group1"},
+							Username: "testuser",
+							Name:     "Testuser",
+							Email:    "testuser@example.com",
+							Groups:   []string{"group1"},
 						},
 					})
-					ctx.Next()
+					c.Next()
 				},
 			},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
@@ -837,20 +825,18 @@ func TestProxyController(t *testing.T) {
 		{
 			description: "LDAP not in required groups and non browser",
 			middlewares: []gin.HandlerFunc{
-				func(ctx *gin.Context) {
-					ctx.Set("context", &model.UserContext{
+				func(c *gin.Context) {
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 						Authenticated: true,
 						Provider:      model.ProviderLDAP,
 						LDAP: &model.LDAPContext{
-							BaseContext: model.BaseContext{
-								Username: "testuser",
-								Name:     "Testuser",
-								Email:    "testuser@example.com",
-							},
-							Groups: []string{"group3"},
+							Username: "testuser",
+							Name:     "Testuser",
+							Email:    "testuser@example.com",
+							Groups:   []string{"group3"},
 						},
 					})
-					ctx.Next()
+					c.Next()
 				},
 			},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
@@ -872,20 +858,18 @@ func TestProxyController(t *testing.T) {
 		{
 			description: "LDAP not in required groups and browser",
 			middlewares: []gin.HandlerFunc{
-				func(ctx *gin.Context) {
-					ctx.Set("context", &model.UserContext{
+				func(c *gin.Context) {
+					c.Request = model.SetRequestValue(c.Request, model.UserContextKey, &model.UserContext{
 						Authenticated: true,
 						Provider:      model.ProviderLDAP,
 						LDAP: &model.LDAPContext{
-							BaseContext: model.BaseContext{
-								Username: "testuser",
-								Name:     "Testuser",
-								Email:    "testuser@example.com",
-							},
-							Groups: []string{"group3"},
+							Username: "testuser",
+							Name:     "Testuser",
+							Email:    "testuser@example.com",
+							Groups:   []string{"group3"},
 						},
 					})
-					ctx.Next()
+					c.Next()
 				},
 			},
 			run: func(t *testing.T, router *gin.Engine, recorder *httptest.ResponseRecorder) {
@@ -1143,22 +1127,20 @@ func TestProxyController_LocalIdentity(t *testing.T) {
 		Log:     log,
 	})
 
-	user := model.UserContext{
+	user := &model.UserContext{
 		Authenticated: true,
 		Provider:      model.ProviderLocal,
 		Local: &model.LocalContext{
-			BaseContext: model.BaseContext{
-				Username: "admin",
-				Name:     "Linked Name",
-				Email:    "alice@example.com",
-			},
+			Username: "admin",
+			Name:     "Linked Name",
+			Email:    "alice@example.com",
 		},
 	}
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Set("context", &user)
+		c.Request = model.SetRequestValue(c.Request, model.UserContextKey, user)
 	})
 
 	NewProxyController(ProxyControllerInput{

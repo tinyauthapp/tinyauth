@@ -1,6 +1,6 @@
 import { appContextSchema, type AppContextSchema } from "@/schemas/app-context-schema";
-import { createContext, useCallback, useContext } from "react";
-import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, type ReactNode } from "react";
+import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import axios from "axios";
 
 const appQuery = queryOptions({
@@ -12,7 +12,7 @@ const appQuery = queryOptions({
 });
 
 type AppContextValue = AppContextSchema & {
-  refresh: () => Promise<AppContextSchema | undefined>;
+  invalidate: (options?: { refetch?: boolean }) => Promise<AppContextSchema | undefined>;
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -20,21 +20,30 @@ const AppContext = createContext<AppContextValue | null>(null);
 export const AppContextProvider = ({
   children,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
 }) => {
-  const { isFetching, data, error, refetch } = useSuspenseQuery(appQuery);
-  const refresh = useCallback(async () => {
-    // A request started before the 403 may still carry the expired cookie.
-    const result = await refetch({ cancelRefetch: true, throwOnError: true });
-    return result.data;
-  }, [refetch]);
+  const queryClient = useQueryClient();
+  const { isFetching, data, error } = useSuspenseQuery(appQuery);
+
+  const invalidate = useCallback(async ({ refetch = false } = {}) => {
+    await queryClient.invalidateQueries(
+      {
+        queryKey: appQuery.queryKey,
+        exact: true,
+        refetchType: refetch ? "all" : "none",
+      },
+      { cancelRefetch: true, throwOnError: true },
+    );
+
+    if (refetch) return queryClient.getQueryData(appQuery.queryKey);
+  }, [queryClient]);
 
   if (error && !isFetching) {
     throw error;
   }
 
   return (
-    <AppContext.Provider value={{ ...data, refresh }}>
+    <AppContext.Provider value={{ ...data, invalidate }}>
       {children}
     </AppContext.Provider>
   );

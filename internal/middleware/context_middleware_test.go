@@ -93,10 +93,8 @@ func TestContextMiddleware(t *testing.T) {
 					Authenticated: true,
 					Provider:      model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{
-							Username: "testuser",
-							Email:    "testuser@example.com",
-						},
+						Username: "testuser",
+						Email:    "testuser@example.com",
 					},
 				})
 
@@ -118,10 +116,8 @@ func TestContextMiddleware(t *testing.T) {
 				uuid := seedSession(t, args, model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{
-							Username: "totpuser",
-							Email:    "totpuser@example.com",
-						},
+						Username:    "totpuser",
+						Email:       "totpuser@example.com",
 						TOTPPending: true,
 					},
 				})
@@ -154,10 +150,8 @@ func TestContextMiddleware(t *testing.T) {
 				uuid := seedSession(t, args, model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{
-							Username: "ghostuser",
-							Email:    "ghostuser@example.com",
-						},
+						Username: "ghostuser",
+						Email:    "ghostuser@example.com",
 					},
 				})
 
@@ -177,10 +171,8 @@ func TestContextMiddleware(t *testing.T) {
 					Authenticated: true,
 					Provider:      model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{
-							Username: "testuser",
-							Email:    "testuser@example.com",
-						},
+						Username: "testuser",
+						Email:    "testuser@example.com",
 					},
 				})
 
@@ -255,10 +247,8 @@ func TestContextMiddleware(t *testing.T) {
 				uuid := seedSession(t, args, model.UserContext{
 					Provider: model.ProviderLocal,
 					Local: &model.LocalContext{
-						BaseContext: model.BaseContext{
-							Username: "testuser",
-							Email:    "testuser@example.com",
-						},
+						Username: "testuser",
+						Email:    "testuser@example.com",
 					},
 				})
 
@@ -393,8 +383,8 @@ func TestContextMiddleware(t *testing.T) {
 				router := gin.New()
 				router.Use(contextMiddleware.Middleware())
 				handler := func(c *gin.Context) {
-					if val, exists := c.Get("context"); exists {
-						captured, _ = val.(*model.UserContext)
+					if val, ok := model.GetRequestValue[*model.UserContext](c.Request, model.UserContextKey); ok {
+						captured = val
 					}
 				}
 				router.GET("/api/test", handler)

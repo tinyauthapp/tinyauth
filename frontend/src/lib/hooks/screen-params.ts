@@ -7,7 +7,7 @@ type ScreenParams = {
   oidc_scope?: string;
   oidc_name?: string;
   oidc_prompt?: "none" | "login";
-  logout_reason?: "oidc";
+  logout_reason?: string;
 };
 
 const zodScreenParams = z.object({
@@ -17,7 +17,7 @@ const zodScreenParams = z.object({
   oidc_scope: z.string().optional(),
   oidc_name: z.string().optional(),
   oidc_prompt: z.enum(["none", "login"]).optional(),
-  logout_reason: z.enum(["oidc"]).optional(),
+  logout_reason: z.string().optional(),
 });
 
 export function useScreenParams(params: URLSearchParams): ScreenParams {

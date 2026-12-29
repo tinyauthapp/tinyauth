@@ -80,8 +80,8 @@ func (s *Store) DeleteOIDCConsentByClientID(ctx context.Context, clientID string
 	return mapErr(s.q.DeleteOIDCConsentByClientID(ctx, clientID))
 }
 
-func (s *Store) DeleteOIDCSessionBySub(ctx context.Context, sub string) error {
-	return mapErr(s.q.DeleteOIDCSessionBySub(ctx, sub))
+func (s *Store) DeleteOIDCSessionBySID(ctx context.Context, sessionID string) error {
+	return mapErr(s.q.DeleteOIDCSessionBySID(ctx, sessionID))
 }
 
 func (s *Store) DeleteSessionByUUID(ctx context.Context, uuid string) error {
@@ -112,24 +112,24 @@ func (s *Store) GetOIDCConsentByIdentityAndClientID(ctx context.Context, arg rep
 	return repository.OIDCConsent(r), nil
 }
 
-func (s *Store) GetOIDCSessionByAccessTokenHash(ctx context.Context, accessTokenHash string) (repository.OIDCSession, error) {
-	r, err := s.q.GetOIDCSessionByAccessTokenHash(ctx, accessTokenHash)
+func (s *Store) GetOIDCSessionByAccessToken(ctx context.Context, accessTokenHash string) (repository.OIDCSession, error) {
+	r, err := s.q.GetOIDCSessionByAccessToken(ctx, accessTokenHash)
 	if err != nil {
 		return repository.OIDCSession{}, mapErr(err)
 	}
 	return repository.OIDCSession(r), nil
 }
 
-func (s *Store) GetOIDCSessionByRefreshTokenHash(ctx context.Context, refreshTokenHash string) (repository.OIDCSession, error) {
-	r, err := s.q.GetOIDCSessionByRefreshTokenHash(ctx, refreshTokenHash)
+func (s *Store) GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash string) (repository.OIDCSession, error) {
+	r, err := s.q.GetOIDCSessionByRefreshToken(ctx, refreshTokenHash)
 	if err != nil {
 		return repository.OIDCSession{}, mapErr(err)
 	}
 	return repository.OIDCSession(r), nil
 }
 
-func (s *Store) GetOIDCSessionBySub(ctx context.Context, sub string) (repository.OIDCSession, error) {
-	r, err := s.q.GetOIDCSessionBySub(ctx, sub)
+func (s *Store) GetOIDCSessionBySID(ctx context.Context, sessionID string) (repository.OIDCSession, error) {
+	r, err := s.q.GetOIDCSessionBySID(ctx, sessionID)
 	if err != nil {
 		return repository.OIDCSession{}, mapErr(err)
 	}

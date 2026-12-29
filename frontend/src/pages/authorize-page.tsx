@@ -1,43 +1,28 @@
-import { useUserContext } from "@/context/user-context";
-import {useMutation} from "@tanstack/react-query";
-import { Navigate, useNavigate } from "react-router";
-import { useLocation } from "react-router";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardFooter,
-  CardContent,
-} from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { useApi } from "@/lib/hooks/api";
-import { toast } from "sonner";
-import { useTranslation } from "react-i18next";
-import { TFunction } from "i18next";
-import { Mail, MapPin, Phone, Shield, User, Users } from "lucide-react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
-  searchParamsFromObject,
-  useScreenParams,
-} from "@/lib/hooks/screen-params";
-import {useEffect, useState} from "react";
-import { z } from "zod";
+import {useUserContext} from "@/context/user-context";
+import {Navigate, useLocation, useNavigate} from "react-router";
+import {Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle,} from "@/components/ui/card";
+import {Button} from "@/components/ui/button";
+import {useApi} from "@/lib/hooks/api";
+import {useTranslation} from "react-i18next";
+import {TFunction} from "i18next";
+import {Mail, MapPin, Phone, Shield, User, Users} from "lucide-react";
+import {Tooltip, TooltipContent, TooltipTrigger,} from "@/components/ui/tooltip";
+import {searchParamsFromObject, useScreenParams,} from "@/lib/hooks/screen-params";
+import {type ReactNode, useCallback, useEffect, useRef, useState} from "react";
+import {z} from "zod";
+import {useAppContext} from "@/context/app-context";
+import {toast} from "sonner";
 
 type Scope = {
   id: string;
   name: string;
   description: string;
-  icon: React.ReactNode;
+  icon: ReactNode;
 };
 
 const skipConsentResponseSchema = z.object({
-  skipConsent: z.boolean(),
-})
+  skip_consent: z.boolean(),
+});
 
 const scopeMapIconProps = {
   className: "stroke-muted-foreground stroke-[1.75] h-4",
@@ -87,14 +72,24 @@ const createScopeMap = (t: TFunction<"translation", undefined>): Scope[] => {
 export const AuthorizePage = () => {
   const api = useApi();
   const { auth } = useUserContext();
+  const { app, invalidate } = useAppContext();
   const { search } = useLocation();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [pending, setPending] = useState(false);
+  const [checkedTicket, setCheckedTicket] = useState<string>();
+  const submitted = useRef(false);
+
   const scopeMap = createScopeMap(t);
 
   const searchParams = new URLSearchParams(search);
   const screenParams = useScreenParams(searchParams);
-  const isOidc = screenParams.login_for === "oidc";
+  const { oidc_ticket: ticket, oidc_scope: scope } = screenParams;
+  const invalidParams = screenParams.login_for !== "oidc" || !ticket || !scope;
+  const requiresLogin =
+    !auth.authenticated || screenParams.oidc_prompt === "login";
+  const shouldCheckConsent =
+    !invalidParams && !requiresLogin && !pending && checkedTicket !== ticket;
   const compiledParams = (() => {
     const params = searchParamsFromObject(screenParams).toString();
     if (params.length > 0) {
@@ -102,59 +97,79 @@ export const AuthorizePage = () => {
     }
     return "";
   })();
-  const [autoAuthorize, setAutoAuthorize] = useState(false);
-  const [skipConsentChecked, setSkipConsentChecked] = useState(false);
 
-  const { mutate: authorizeMutate, isPending: authorizePending } = useMutation({
-    mutationFn: () => {
-      return api.post("oidc/authorize-complete", {
-        ticket: screenParams.oidc_ticket,
+  const handleAuthorize = useCallback(() => {
+    if (!ticket || submitted.current) return;
+
+    submitted.current = true;
+    setPending(true);
+
+    let form: HTMLFormElement | undefined;
+    try {
+      void invalidate();
+
+      form = document.createElement("form");
+      form.method = "POST";
+      form.action = api.getUri({
+        url: "oidc/authorize-complete",
       });
-    },
-    mutationKey: ["authorize", screenParams.oidc_ticket],
-    onSuccess: (data) => {
-      toast.info(t("authorizeSuccessTitle"), {
-        description: t("authorizeSuccessSubtitle"),
+
+      const fields = {
+        morfo_ticket: ticket,
+        csrf_token: app.csrf,
+      };
+
+      for (const [name, value] of Object.entries(fields)) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+      }
+
+      document.body.appendChild(form);
+      form.submit();
+    } catch {
+      form?.remove();
+      submitted.current = false;
+      setPending(false);
+
+      toast.error(t("authorizeFailTitle"), {
+        description: t("authorizeFailSubtitle"),
       });
-      window.location.replace(data.data.redirect_uri);
-    },
-    onError: (error) => {
-      window.location.replace(
-        `/error?error=${encodeURIComponent(error.message)}`,
-      );
-    },
-  });
+    }
+  }, [api, app.csrf, invalidate, t, ticket]);
 
   useEffect(() => {
-    let active = true;
+    if (!shouldCheckConsent) return;
+
     const controller = new AbortController();
+    const { signal } = controller;
 
     const checkSkipConsent = async () => {
       try {
         const res = await api.get("oidc/skip-consent", {
-          params: { oidc_ticket: screenParams.oidc_ticket ?? "" },
-          signal: controller.signal,
+          params: { morfo_ticket: ticket },
+          timeout: 5000,
+          signal,
         });
         const parsed = skipConsentResponseSchema.safeParse(res.data);
-        if (!active || !parsed.success || !parsed.data.skipConsent) return;
-        setAutoAuthorize(true);
-        authorizeMutate();
+        if (!signal.aborted && parsed.success && parsed.data.skip_consent) {
+          handleAuthorize();
+        }
       } catch {
-        // Fall back to manual consent on any failure (including abort).
+        // Fall back to manual consent if the check fails.
       } finally {
-        if (active) setSkipConsentChecked(true);
+        if (!signal.aborted) setCheckedTicket(ticket);
       }
     };
 
-    checkSkipConsent();
+    void checkSkipConsent();
 
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [api, authorizeMutate, screenParams.oidc_ticket]);
+    return () => controller.abort();
+  }, [api, handleAuthorize, shouldCheckConsent, ticket]);
 
-  if (!isOidc || !screenParams.oidc_ticket || !screenParams.oidc_scope) {
+  if (invalidParams) {
     return (
       <Navigate
         to={`/error?error=${encodeURIComponent(t("authorizeErrorInvalidParams"))}`}
@@ -163,12 +178,11 @@ export const AuthorizePage = () => {
     );
   }
 
-  if (!auth.authenticated || screenParams.oidc_prompt === "login") {
+  if (requiresLogin) {
     return <Navigate to={`/login${compiledParams}`} replace />;
   }
 
-  const scopes =
-    screenParams.oidc_scope.split(" ").filter((s) => s.trim() !== "") || [];
+  const scopes = scope.split(" ").filter((s) => s.trim() !== "");
 
   return (
     <Card>
@@ -212,14 +226,14 @@ export const AuthorizePage = () => {
       )}
       <CardFooter className="flex flex-col items-stretch gap-3">
         <Button
-          onClick={() => authorizeMutate()}
-          loading={authorizePending || autoAuthorize || !skipConsentChecked}
+          onClick={handleAuthorize}
+          loading={pending || checkedTicket !== ticket}
         >
           {t("authorizeTitle")}
         </Button>
         <Button
           onClick={() => navigate(`/logout${compiledParams}`)}
-          disabled={authorizePending || autoAuthorize}
+          disabled={pending}
           variant="outline"
         >
           {t("cancelTitle")}
