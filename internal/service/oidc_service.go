@@ -85,25 +85,27 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 			c.Name = utils.Capitalize(id)
 		}
 		sector := c.SectorIdentifier
-		if sector == "" {
-			for _, ru := range c.TrustedRedirectURIs {
-				u, err := url.Parse(ru)
+		if !i.Config.OIDC.LegacySubEnabled {
+			if sector == "" {
+				for _, ru := range c.TrustedRedirectURIs {
+					u, err := url.Parse(ru)
 
-				if err != nil || u.Hostname() == "" {
-					return nil, errors.New("cannot determine sector identifier, set one manually in config")
+					if err != nil || u.Hostname() == "" {
+						return nil, errors.New("cannot determine sector identifier, set one manually in config")
+					}
+
+					hostname := strings.ToLower(u.Hostname())
+
+					if sector != "" && hostname != sector {
+						return nil, errors.New("cannot determine sector identifier, set one manually in config")
+					}
+
+					sector = hostname
 				}
-
-				hostname := strings.ToLower(u.Hostname())
-
-				if sector != "" && hostname != sector {
-					return nil, errors.New("cannot determine sector identifier, set one manually in config")
-				}
-
-				sector = hostname
 			}
-		}
-		if sector == "" {
-			return nil, errors.New("cannot determine sector identifier, set one manually in config")
+			if sector == "" {
+				return nil, errors.New("cannot determine sector identifier, set one manually in config")
+			}
 		}
 		clients = append(clients, morfo.Client{
 			ClientID:                      c.ClientID,
@@ -126,7 +128,7 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 	}
 
 	// cache store
-	cacheStore := cache.NewCacheStore[[]byte](0)
+	cacheStore := cache.NewCacheStore[[]byte](256)
 	cacheWrapper := newMorfoCacheWrapper(cacheStore)
 	svc.cache = cacheStore
 
@@ -190,19 +192,23 @@ func NewOIDCService(i OIDCServiceInput) (*OIDCService, error) {
 }
 
 func (service *OIDCService) Routes(main *gin.RouterGroup, group *gin.RouterGroup) {
-	main.POST("/authorize", service.wrapHandler(service.morfo.BeginAuthorizationHandler))
 	main.GET("/authorize", service.wrapHandler(service.morfo.BeginAuthorizationHandler))
+	main.POST("/authorize", service.wrapHandler(service.morfo.BeginAuthorizationHandler))
 
 	main.GET("/.well-known/openid-configuration", service.wrapHandler(service.morfo.DiscoveryHandler))
 	main.GET("/.well-known/jwks.json", service.wrapHandler(service.morfo.JWKSHandler))
 
 	oidc := group.Group("/oidc")
-	oidc.POST("/authorize-complete", service.wrapHandler(service.morfo.CompleteAuthorizationHandler))
+
 	oidc.GET("/skip-consent", service.wrapHandler(service.morfo.ConsentStatusHandler))
+	oidc.POST("/authorize-complete", service.wrapHandler(service.morfo.CompleteAuthorizationHandler))
 	oidc.POST("/token", service.wrapHandler(service.morfo.TokenHandler))
-	oidc.POST("/userinfo", service.wrapHandler(service.morfo.UserInfoHandler))
+
 	oidc.GET("/userinfo", service.wrapHandler(service.morfo.UserInfoHandler))
+	oidc.POST("/userinfo", service.wrapHandler(service.morfo.UserInfoHandler))
+
 	oidc.GET("/end-session", service.wrapHandler(service.morfo.EndSessionHandler))
+	oidc.POST("/end-session", service.wrapHandler(service.morfo.EndSessionHandler))
 }
 
 func (service *OIDCService) wrapHandler(h func(w http.ResponseWriter, r *http.Request)) gin.HandlerFunc {
@@ -479,11 +485,12 @@ func (m *morfoDatabaseWrapper) GetConsent(ctx context.Context, params morfo.Data
 }
 
 func (m *morfoDatabaseWrapper) UpsertConsent(ctx context.Context, params morfo.DatabaseUpsertConsentEntryParams) error {
-	store, err := m.storeFactory.ProvideStore()
-	if err != nil {
-		return err
-	}
+	return m.storeFactory.ProvideTransaction(ctx, func(store repository.Store) error {
+		return mergeAndStoreConsent(ctx, store, params)
+	})
+}
 
+func mergeAndStoreConsent(ctx context.Context, store repository.Store, params morfo.DatabaseUpsertConsentEntryParams) error {
 	existing, err := store.GetOIDCConsentByIdentityAndClientID(ctx, repository.GetOIDCConsentByIdentityAndClientIDParams{
 		IdentityUUID: params.UserID,
 		ClientID:     params.ClientID,

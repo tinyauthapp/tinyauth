@@ -150,6 +150,7 @@ export const AuthorizePage = () => {
       try {
         const res = await api.get("oidc/skip-consent", {
           params: { morfo_ticket: ticket },
+          timeout: 5000,
           signal,
         });
         const parsed = skipConsentResponseSchema.safeParse(res.data);
