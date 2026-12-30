@@ -34,7 +34,7 @@
   "logoutDetailsTitle": "Szczegóły wylogowania",
   "logoutOidcSubtitle": "Aplikacja zażądała wylogowania, ale przekierowanie po wylogowaniu nie mogło zostać zweryfikowane.",
   "logoutOidcNoClientSubtitle": "Nie można zidentyfikować aplikacji żądającej wylogowania.",
-  "logoutOidcUntrustedRedirectSubtitle": "Aplikacja dostarczyła niezaufany adres URL przekierowania wylogowania. Nie zostanie ona przekierowana z powrotem do aplikacji.",
+  "logoutOidcUntrustedRedirectSubtitle": "Aplikacja dostarczyła niezaufany adres URL przekierowania wylogowania. Nie zostanie przekierowana z powrotem do aplikacji.",
   "logoutOidcInvalidRedirectSubtitle": "Aplikacja dostarczyła nieprawidłowy adres URL przekierowania wylogowania. Nie zostanie przekierowana z powrotem do aplikacji.",
   "logoutOidcNoInfoSubtitle": "Żądanie wylogowania nie zawiera żadnych informacji o aplikacji.",
   "logoutUsernameSubtitle": "Obecnie zalogowano jako <code>{{username}}</code>. Kliknij poniższy przycisk, aby się wylogować.",
