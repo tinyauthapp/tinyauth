@@ -101,18 +101,18 @@ func newACLPathSet(paths []string) (map[string]bool, error) {
 
 func (service *AccessControlsService) pathAllowed(path string) bool {
 	allowed := len(service.pathAllow) == 0
-	for {
+	// Check the file itself and one parent per path separator.
+	levels := strings.Count(path, string(filepath.Separator)) + 1
+	for range levels {
 		if service.pathDeny[path] {
 			return false
 		}
 
 		allowed = allowed || service.pathAllow[path]
-		parent := filepath.Dir(path)
-		if parent == path {
-			return allowed
-		}
-		path = parent
+		path = filepath.Dir(path)
 	}
+
+	return allowed
 }
 
 func (service *AccessControlsService) ensureACLPaths(app *model.App) error {

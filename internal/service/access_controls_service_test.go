@@ -340,6 +340,20 @@ func TestAccessControlsServicePasswordFile(t *testing.T) {
 			denied:       true,
 		},
 		{
+			name:         "root allows a direct child",
+			config:       model.ACLsConfig{PathAllow: []string{"/"}},
+			passwordFile: "/password",
+		},
+		{
+			name: "root denial overrides an allowed direct child",
+			config: model.ACLsConfig{
+				PathAllow: []string{"/password"},
+				PathDeny:  []string{"/"},
+			},
+			passwordFile: "/password",
+			denied:       true,
+		},
+		{
 			name:         "default policy denies Kubernetes service account files",
 			config:       model.NewDefaultConfiguration(model.RuntimeEnvUnknown).Auth.ACLs,
 			passwordFile: "/var/run/secrets/kubernetes.io/serviceaccount/token",
