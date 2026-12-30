@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -21,6 +22,8 @@ type AccessControlsService struct {
 	config        *model.Config
 	runtime       *model.RuntimeConfig
 	labelProvider LabelProvider
+	pathAllow     map[string]bool
+	pathDeny      map[string]bool
 }
 
 type AccessControlServiceInput struct {
@@ -32,14 +35,34 @@ type AccessControlServiceInput struct {
 	LabelProvider LabelProvider `optional:"true"`
 }
 
-func NewAccessControlsService(i AccessControlServiceInput) *AccessControlsService {
+func NewAccessControlsService(i AccessControlServiceInput) (*AccessControlsService, error) {
+	allow, err := newACLPathSet(i.Config.Auth.ACLs.PathAllow)
+	if err != nil {
+		return nil, fmt.Errorf("invalid ACL pathAllow: %w", err)
+	}
 
-	return &AccessControlsService{
+	deny, err := newACLPathSet(i.Config.Auth.ACLs.PathDeny)
+	if err != nil {
+		return nil, fmt.Errorf("invalid ACL pathDeny: %w", err)
+	}
+
+	service := &AccessControlsService{
 		log:           i.Log,
 		config:        i.Config,
 		runtime:       i.Runtime,
 		labelProvider: i.LabelProvider,
+		pathAllow:     allow,
+		pathDeny:      deny,
 	}
+
+	for name, app := range i.Config.Apps {
+		err := service.ensureACLPaths(&app)
+		if err != nil {
+			return nil, fmt.Errorf("app %q: %w", name, err)
+		}
+	}
+
+	return service, nil
 }
 
 func ensureAscii(str string) bool {
@@ -57,6 +80,57 @@ func normalizeDomain(domain string) string {
 	}
 	domain = strings.TrimRight(domain, ".")
 	return strings.ToLower(domain)
+}
+
+func newACLPathSet(paths []string) (map[string]bool, error) {
+	set := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("can't get absolute path of %q: %w", path, err)
+		}
+		set[abs] = true
+	}
+
+	return set, nil
+}
+
+func (service *AccessControlsService) pathAllowed(path string) bool {
+	allowed := len(service.pathAllow) == 0
+	for {
+		if service.pathDeny[path] {
+			return false
+		}
+
+		allowed = allowed || service.pathAllow[path]
+		parent := filepath.Dir(path)
+		if parent == path {
+			return allowed
+		}
+		path = parent
+	}
+}
+
+func (service *AccessControlsService) ensureACLPaths(app *model.App) error {
+	file := app.Response.BasicAuth.PasswordFile
+	if file == "" || (len(service.pathAllow) == 0 && len(service.pathDeny) == 0) {
+		return nil
+	}
+
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return fmt.Errorf("can't get absolute path of %q: %w", file, err)
+	}
+
+	if !service.pathAllowed(abs) {
+		return fmt.Errorf("access denied for %s", abs)
+	}
+
+	return nil
 }
 
 func (service *AccessControlsService) getACLs(domain string, lookup func(locator func(name string, app *model.App)) error) (*model.App, error) {
@@ -94,7 +168,7 @@ func (service *AccessControlsService) getACLs(domain string, lookup func(locator
 
 	err := lookup(locatorFunc)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("can't lookup app %s: %w", normalizedDomain, err)
 	}
 
 	if len(domainMatches) > 0 {
@@ -126,10 +200,7 @@ func (service *AccessControlsService) lookupStaticACLs(domain string) (*model.Ap
 }
 
 func (service *AccessControlsService) GetAccessControls(domain string) (*model.App, error) {
-	// First check in the static config
 	app, err := service.lookupStaticACLs(domain)
-
-	// Will never return an error here, but we need to check it
 	if err != nil {
 		return nil, err
 	}
@@ -139,13 +210,19 @@ func (service *AccessControlsService) GetAccessControls(domain string) (*model.A
 		return app, nil
 	}
 
-	// If we have a label provider configured, try to get ACLs from it
-	if service.labelProvider != nil {
-		return service.getACLs(domain, func(locator func(name string, app *model.App)) error {
-			return service.labelProvider.Lookup(locator)
-		})
+	if service.labelProvider == nil {
+		return nil, nil
 	}
 
-	// No labels
-	return nil, nil
+	app, err = service.getACLs(domain, service.labelProvider.Lookup)
+	if err != nil || app == nil {
+		return nil, err
+	}
+
+	err = service.ensureACLPaths(app)
+	if err != nil {
+		return nil, err
+	}
+
+	return app, nil
 }
