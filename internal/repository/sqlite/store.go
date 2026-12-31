@@ -68,8 +68,8 @@ func (s *Store) DeleteAllSessions(ctx context.Context) error {
 	return mapErr(s.q.DeleteAllSessions(ctx))
 }
 
-func (s *Store) DeleteExpiredOIDCSessions(ctx context.Context, arg repository.DeleteExpiredOIDCSessionsParams) error {
-	return mapErr(s.q.DeleteExpiredOIDCSessions(ctx, DeleteExpiredOIDCSessionsParams(arg)))
+func (s *Store) DeleteExpiredOIDCSessions(ctx context.Context, cutoff int64) error {
+	return mapErr(s.q.DeleteExpiredOIDCSessions(ctx, cutoff))
 }
 
 func (s *Store) DeleteExpiredSessions(ctx context.Context, expiresAt int64) error {
@@ -120,7 +120,7 @@ func (s *Store) GetOIDCSessionByAccessToken(ctx context.Context, accessTokenHash
 	return repository.OIDCSession(r), nil
 }
 
-func (s *Store) GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash string) (repository.OIDCSession, error) {
+func (s *Store) GetOIDCSessionByRefreshToken(ctx context.Context, refreshTokenHash sql.NullString) (repository.OIDCSession, error) {
 	r, err := s.q.GetOIDCSessionByRefreshToken(ctx, refreshTokenHash)
 	if err != nil {
 		return repository.OIDCSession{}, mapErr(err)

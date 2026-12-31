@@ -67,13 +67,20 @@ func run() error {
 		Overlay: map[string][]byte{outPath: stub},
 	}
 
-	driverTypePkg, err := loadOnePkg(cfg, *driverPkg)
+	// Load both packages together so types.Identical sees the same named
+	// types from shared imports, such as database/sql.NullString.
+	repoPkgPath := parentPkg(*driverPkg)
+	pkgs, err := packages.Load(cfg, *driverPkg, repoPkgPath)
+	if err != nil {
+		return fmt.Errorf("load driver and repository packages: %w", err)
+	}
+
+	driverTypePkg, err := findPkg(pkgs, *driverPkg)
 	if err != nil {
 		return fmt.Errorf("load driver package: %w", err)
 	}
 
-	repoPkgPath := parentPkg(*driverPkg)
-	repoTypePkg, err := loadOnePkg(cfg, repoPkgPath)
+	repoTypePkg, err := findPkg(pkgs, repoPkgPath)
 	if err != nil {
 		return fmt.Errorf("load repo package: %w", err)
 	}
@@ -106,25 +113,22 @@ func run() error {
 	return nil
 }
 
-// loadOnePkg loads a single package via cfg and returns its *types.Package,
-// or an error if the package fails to load or has type errors.
-func loadOnePkg(cfg *packages.Config, importPath string) (*types.Package, error) {
-	pkgs, err := packages.Load(cfg, importPath)
-	if err != nil {
-		return nil, fmt.Errorf("load %s: %w", importPath, err)
-	}
-	if len(pkgs) != 1 {
-		return nil, fmt.Errorf("expected 1 package for %s, got %d", importPath, len(pkgs))
-	}
-	pkg := pkgs[0]
-	if len(pkg.Errors) > 0 {
+func findPkg(pkgs []*packages.Package, importPath string) (*types.Package, error) {
+	for _, pkg := range pkgs {
+		if pkg.PkgPath != importPath {
+			continue
+		}
+		if len(pkg.Errors) == 0 {
+			return pkg.Types, nil
+		}
+
 		msgs := make([]string, len(pkg.Errors))
 		for i, e := range pkg.Errors {
 			msgs[i] = e.Error()
 		}
 		return nil, fmt.Errorf("package %s has errors:\n  %s", importPath, strings.Join(msgs, "\n  "))
 	}
-	return pkg.Types, nil
+	return nil, fmt.Errorf("package %s not found", importPath)
 }
 
 // parentPkg returns the parent import path (everything before the last /).
