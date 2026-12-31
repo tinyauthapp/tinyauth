@@ -38,7 +38,10 @@ func SetupSQLite(databasePath string) (*sql.DB, error) {
 		dsn = "file::memory:?cache=shared"
 	}
 
-	dsn += "&_pragma=foreign_keys(1)"
+	// Wait up to 5s for the write lock instead of failing with SQLITE_BUSY
+	// under concurrent writes. This matches the 5s retry budget that
+	// ProvideTransaction already allows for transaction contention.
+	dsn += "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 
 	db, err := sql.Open("sqlite", dsn)
 
