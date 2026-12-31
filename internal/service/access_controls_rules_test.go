@@ -391,6 +391,38 @@ func TestOAuthGroupRule(t *testing.T) {
 			expected: EffectAllow,
 		},
 		{
+			name: "allows GitHub user when a group matches",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					OAuth: model.AppOAuth{Groups: "github"},
+				},
+				UserContext: &model.UserContext{
+					Provider: model.ProviderOAuth,
+					OAuth: &model.OAuthContext{
+						ProviderID: "github",
+						Groups:     []string{"github"},
+					},
+				},
+			},
+			expected: EffectAllow,
+		},
+		{
+			name: "denies GitHub user when no group matches",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					OAuth: model.AppOAuth{Groups: "github"},
+				},
+				UserContext: &model.UserContext{
+					Provider: model.ProviderOAuth,
+					OAuth: &model.OAuthContext{
+						ProviderID: "github",
+						Groups:     []string{"other-org"},
+					},
+				},
+			},
+			expected: EffectDeny,
+		},
+		{
 			name: "allows OAuth user when a group matches",
 			ctx: &ACLContext{
 				ACLs: &model.App{
