@@ -217,6 +217,10 @@ func (app *BootstrapApp) serve(listener net.Listener, server *http.Server, ctx c
 		if err := server.Shutdown(sctx); err != nil {
 			app.log.App.Error().Err(err).Msgf("Failed to shutdown %s listener gracefully", name)
 		}
+
+		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			app.log.App.Error().Err(err).Msgf("Unexpected error on %s listener during shutdown", name)
+		}
 		return nil
 	}
 }
