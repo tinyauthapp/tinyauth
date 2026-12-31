@@ -242,8 +242,12 @@ func (rule *IPAllowedRule) Evaluate(ctx *ACLContext) Effect {
 	for _, blocked := range blockedIps {
 		match, err := utils.CheckIPFilter(blocked, ctx.IP.String())
 		if err != nil {
-			rule.Log.App.Warn().Err(err).Str("item", blocked).Msg("Invalid IP/CIDR in block list")
-			continue
+			// An invalid block entry must not be skipped: the entry was
+			// meant to block some range of addresses, so ignoring it
+			// would silently widen access. Deny instead, like the other
+			// rules in this file do for invalid entries.
+			rule.Log.App.Warn().Err(err).Str("item", blocked).Msg("Invalid IP/CIDR in block list, denying access")
+			return EffectDeny
 		}
 		if match {
 			rule.Log.App.Debug().Str("ip", ctx.IP.String()).Str("item", blocked).Msg("IP is in block list, denying access")
@@ -254,6 +258,9 @@ func (rule *IPAllowedRule) Evaluate(ctx *ACLContext) Effect {
 	for _, allowed := range allowedIPs {
 		match, err := utils.CheckIPFilter(allowed, ctx.IP.String())
 		if err != nil {
+			// An invalid allow entry matches nothing, so it can never
+			// grant access on its own; if no valid entry matches, the
+			// check below denies access.
 			rule.Log.App.Warn().Err(err).Str("item", allowed).Msg("Invalid IP/CIDR in allow list")
 			continue
 		}
@@ -291,6 +298,8 @@ func (rule *IPBypassedRule) Evaluate(ctx *ACLContext) Effect {
 	for _, bypassed := range bypassList {
 		match, err := utils.CheckIPFilter(bypassed, ctx.IP.String())
 		if err != nil {
+			// An invalid bypass entry matches nothing, so it can never
+			// skip authentication on its own.
 			rule.Log.App.Warn().Err(err).Str("item", bypassed).Msg("Invalid IP/CIDR in bypass list")
 			continue
 		}

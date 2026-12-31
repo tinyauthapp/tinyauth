@@ -817,7 +817,7 @@ func TestIPAllowedRule(t *testing.T) {
 			expected: EffectDeny,
 		},
 		{
-			name: "skips invalid block entries and continues evaluation",
+			name: "denies when block list contains an invalid entry",
 			ctx: &ACLContext{
 				ACLs: &model.App{
 					IP: model.AppIP{
@@ -828,7 +828,86 @@ func TestIPAllowedRule(t *testing.T) {
 				IP:                       net.ParseIP("10.0.0.1"),
 				TrustedProxiesConfigured: true,
 			},
+			expected: EffectDeny,
+		},
+		{
+			name: "denies when block list mixes valid and invalid entries",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{
+						Block: []string{"192.168.0.0/24", "not-an-ip"},
+					},
+				},
+				IP:                       net.ParseIP("10.0.0.1"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectDeny,
+		},
+		{
+			name: "denies when IP is inside a block range",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Block: []string{"10.0.0.5-10.0.0.9"}},
+				},
+				IP:                       net.ParseIP("10.0.0.7"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectDeny,
+		},
+		{
+			name: "allows when IP is outside a block range",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Block: []string{"10.0.0.5-10.0.0.9"}},
+				},
+				IP:                       net.ParseIP("10.0.0.10"),
+				TrustedProxiesConfigured: true,
+			},
 			expected: EffectAllow,
+		},
+		{
+			name: "allows when IP is inside an allow range",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Allow: []string{"192.168.1.5-192.168.1.9"}},
+				},
+				IP:                       net.ParseIP("192.168.1.7"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectAllow,
+		},
+		{
+			name: "denies when IP is outside an allow range",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Allow: []string{"192.168.1.5-192.168.1.9"}},
+				},
+				IP:                       net.ParseIP("192.168.1.10"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectDeny,
+		},
+		{
+			name: "allows on a valid allow entry when the allow list also contains an invalid entry",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Allow: []string{"not-an-ip", "10.0.0.1"}},
+				},
+				IP:                       net.ParseIP("10.0.0.1"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectAllow,
+		},
+		{
+			name: "denies when the allow list contains only an invalid entry",
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Allow: []string{"not-an-ip"}},
+				},
+				IP:                       net.ParseIP("10.0.0.1"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectDeny,
 		},
 	}
 
@@ -965,6 +1044,30 @@ func TestIPBypassedRule(t *testing.T) {
 				TrustedProxiesConfigured: true,
 			},
 			expected: EffectAllow,
+		},
+		{
+			name: "allows when IP is inside a bypass range",
+			rule: defaultIPBR,
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Bypass: []string{"10.0.0.5-10.0.0.9"}},
+				},
+				IP:                       net.ParseIP("10.0.0.7"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectAllow,
+		},
+		{
+			name: "denies when the bypass list contains only an invalid entry",
+			rule: defaultIPBR,
+			ctx: &ACLContext{
+				ACLs: &model.App{
+					IP: model.AppIP{Bypass: []string{"not-an-ip"}},
+				},
+				IP:                       net.ParseIP("10.0.0.1"),
+				TrustedProxiesConfigured: true,
+			},
+			expected: EffectDeny,
 		},
 	}
 

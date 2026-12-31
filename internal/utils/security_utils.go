@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -52,6 +54,86 @@ func EncodeBasicAuth(username string, password string) string {
 	return base64.StdEncoding.EncodeToString([]byte(auth))
 }
 
+// parseIPFilter parses a single IP filter entry into a matcher. Supported
+// forms are a single IP address (10.0.0.5), a CIDR range (10.0.0.0/24), an
+// inclusive range of two IP addresses (10.0.0.5-10.0.0.9) and the legacy
+// shorthand of an IP address followed by a prefix length (10.0.0.0-24).
+func parseIPFilter(filter string) (func(net.IP) bool, error) {
+	filter = strings.TrimSpace(filter)
+
+	if strings.Contains(filter, "/") {
+		_, cidr, err := net.ParseCIDR(filter)
+		if err != nil {
+			return nil, fmt.Errorf("invalid cidr notation: %w", err)
+		}
+		return cidr.Contains, nil
+	}
+
+	if strings.Contains(filter, "-") {
+		parts := strings.Split(filter, "-")
+
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("invalid ip range notation")
+		}
+
+		start := net.ParseIP(strings.TrimSpace(parts[0]))
+
+		if start == nil {
+			return nil, fmt.Errorf("invalid ip address")
+		}
+
+		// Full range, e.g. 10.0.0.5-10.0.0.9
+		if end := net.ParseIP(strings.TrimSpace(parts[1])); end != nil {
+			if (start.To4() == nil) != (end.To4() == nil) {
+				return nil, fmt.Errorf("invalid ip range: address families do not match")
+			}
+
+			startBytes := start.To16()
+			endBytes := end.To16()
+
+			if bytes.Compare(startBytes, endBytes) > 0 {
+				return nil, fmt.Errorf("invalid ip range: start address is greater than end address")
+			}
+
+			return func(ipAddr net.IP) bool {
+				ipBytes := ipAddr.To16()
+				return bytes.Compare(ipBytes, startBytes) >= 0 && bytes.Compare(ipBytes, endBytes) <= 0
+			}, nil
+		}
+
+		// Legacy shorthand, e.g. 10.0.0.0-24 is the same as 10.0.0.0/24
+		prefix, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+
+		if err != nil {
+			return nil, fmt.Errorf("invalid ip range notation")
+		}
+
+		_, cidr, err := net.ParseCIDR(fmt.Sprintf("%s/%d", start.String(), prefix))
+
+		if err != nil {
+			return nil, fmt.Errorf("invalid cidr notation: %w", err)
+		}
+
+		return cidr.Contains, nil
+	}
+
+	ipFilter := net.ParseIP(filter)
+
+	if ipFilter == nil {
+		return nil, fmt.Errorf("invalid ip address")
+	}
+
+	return ipFilter.Equal, nil
+}
+
+// ValidateIPFilter checks that a single IP filter entry parses, without
+// matching it against an address. It is used to reject invalid entries
+// when configuration is loaded instead of silently ignoring them later.
+func ValidateIPFilter(filter string) error {
+	_, err := parseIPFilter(filter)
+	return err
+}
+
 func CheckIPFilter(filter string, ip string) (bool, error) {
 	ipAddr := net.ParseIP(ip)
 
@@ -59,27 +141,13 @@ func CheckIPFilter(filter string, ip string) (bool, error) {
 		return false, fmt.Errorf("invalid ip address")
 	}
 
-	filter = strings.ReplaceAll(filter, "-", "/")
+	match, err := parseIPFilter(filter)
 
-	if strings.Contains(filter, "/") {
-		_, cidr, err := net.ParseCIDR(filter)
-		if err != nil {
-			return false, fmt.Errorf("invalid cidr notation: %w", err)
-		}
-		return cidr.Contains(ipAddr), nil
+	if err != nil {
+		return false, err
 	}
 
-	ipFilter := net.ParseIP(filter)
-
-	if ipFilter == nil {
-		return false, fmt.Errorf("invalid ip address")
-	}
-
-	if ipFilter.Equal(ipAddr) {
-		return true, nil
-	}
-
-	return false, nil
+	return match(ipAddr), nil
 }
 
 func CheckFilter(filter string, input string) (bool, error) {
