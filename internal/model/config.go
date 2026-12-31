@@ -54,6 +54,14 @@ func NewDefaultConfiguration(runtimeEnv RuntimeEnv) *Config {
 			LoginMaxRetries:    3,
 			ACLs: ACLsConfig{
 				Policy: "allow",
+				PathDeny: []string{
+					"/proc",
+					"/sys",
+					"/dev",
+					"/etc",
+					"/run/secrets/kubernetes.io",
+					"/var/run/secrets/kubernetes.io",
+				},
 			},
 		},
 		UI: UIConfig{
@@ -93,7 +101,7 @@ func NewDefaultConfiguration(runtimeEnv RuntimeEnv) *Config {
 			PublicKeyPath:     "./tinyauth_oidc_key.pub",
 		},
 		Tailscale: TailscaleConfig{
-			CacheDuration: int(time.Duration(5 * time.Minute).Seconds()),
+			CacheDuration: int((5 * time.Minute).Seconds()),
 		},
 		LabelProvider: "auto",
 	}
@@ -305,7 +313,9 @@ type OIDCClientConfig struct {
 }
 
 type ACLsConfig struct {
-	Policy string `description:"ACL policy for allow-by-default or deny-by-default, available options are allow and deny, default is allow." yaml:"policy,omitempty"`
+	PathAllow []string `description:"Comma-separated list of files or directories allowed for ACL secrets. If set, a path must match at least one entry." yaml:"pathAllow,omitempty"`
+	PathDeny  []string `description:"Comma-separated list of files or directories denied for ACL secrets. Takes precedence over pathAllow." yaml:"pathDeny,omitempty"`
+	Policy    string   `description:"ACL policy for allow-by-default or deny-by-default, available options are allow and deny, default is allow." yaml:"policy,omitempty"`
 }
 
 // ACLs

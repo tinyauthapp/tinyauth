@@ -1034,12 +1034,13 @@ func TestProxyController(t *testing.T) {
 	ctx := context.TODO()
 	dg := ding.New(ctx)
 
-	aclsService := service.NewAccessControlsService(service.AccessControlServiceInput{
+	aclsService, err := service.NewAccessControlsService(service.AccessControlServiceInput{
 		Log:           log,
 		Config:        &cfg,
 		Runtime:       &runtime,
 		LabelProvider: nil,
 	})
+	require.NoError(t, err)
 
 	policyEngine, err := service.NewPolicyEngine(service.PolicyEngineInput{
 		Log:    log,
@@ -1121,11 +1122,12 @@ func TestProxyController_LocalIdentity(t *testing.T) {
 	policy.RegisterRule(service.RuleIPAllowed, &service.IPAllowedRule{Log: log, Config: cfg})
 	policy.RegisterRule(service.RuleIPBypassed, &service.IPBypassedRule{Log: log, Config: cfg})
 
-	acls := service.NewAccessControlsService(service.AccessControlServiceInput{
+	acls, err := service.NewAccessControlsService(service.AccessControlServiceInput{
 		Config:  &cfg,
 		Runtime: &runtime,
 		Log:     log,
 	})
+	require.NoError(t, err)
 
 	user := &model.UserContext{
 		Authenticated: true,
