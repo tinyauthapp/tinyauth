@@ -416,6 +416,23 @@ func (auth *AuthService) LDAPAuthConfigured() bool {
 	return auth.ldap != nil
 }
 
+// BasicAuthConfigured reports whether any configured provider can
+// authenticate a username and password supplied via basic auth. LDAP users
+// always qualify while local users only qualify when they don't require TOTP.
+func (auth *AuthService) BasicAuthConfigured() bool {
+	if auth.LDAPAuthConfigured() {
+		return true
+	}
+
+	for _, user := range auth.runtime.LocalUsers {
+		if user.TOTPSecret == "" {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (auth *AuthService) TailscaleAuthConfigured() bool {
 	return auth.tailscale != nil
 }
